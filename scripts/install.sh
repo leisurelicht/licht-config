@@ -6,6 +6,8 @@ script_dir=$(
 )
 # shellcheck source=lib/log.sh
 source "${script_dir}/lib/log.sh"
+# shellcheck source=lib/codex.sh
+source "${script_dir}/lib/codex.sh"
 
 repo_root=$(
 	cd "${script_dir}/.." || exit
@@ -207,6 +209,48 @@ ensure_dir_symlink() {
 	log_step "${create_message}"
 	if ! run_cmd ln -sf "${source_path}" "${target_path}"; then
 		fail "Failed to create symlink [ ${target_path} ] -> [ ${source_path} ]."
+	fi
+}
+
+check_codex_link() {
+	local source_path=$1 target_path=$2 backup_path=$3
+	local required="${source_path}"
+	if [[ "${source_path}" == "${config_path}/configs/codex/skills/"* ]]; then
+		required="${source_path}/SKILL.md"
+	fi
+	[[ -f "${required}" ]] || fail "Missing Codex source [ ${required} ]."
+
+	if codex_link_matches "${source_path}" "${target_path}"; then
+		return 0
+	fi
+	if [[ "${source_path}" -ef "${target_path}" ]]; then
+		fail "Refusing to move the source itself [ ${target_path} ]."
+	fi
+	if [[ ( -e "${target_path}" || -L "${target_path}" ) && ( -e "${backup_path}" || -L "${backup_path}" ) ]]; then
+		fail "Both [ ${target_path} ] and its backup [ ${backup_path} ] exist. Neither was replaced."
+	fi
+}
+
+install_codex_link() {
+	local source_path=$1 target_path=$2 backup_path=$3 saved=0
+	if codex_link_matches "${source_path}" "${target_path}"; then
+		log_ok "Already linked [ ${target_path} ]."
+		return 0
+	fi
+
+	ensure_dir_exists "${target_path%/*}"
+	if [[ -e "${target_path}" || -L "${target_path}" ]]; then
+		ensure_dir_exists "${backup_path%/*}"
+		log_step "Back up [ ${target_path} ] to [ ${backup_path} ]."
+		run_cmd mv "${target_path}" "${backup_path}" || fail "Could not back up [ ${target_path} ]."
+		saved=1
+	fi
+	log_step "Link [ ${target_path} ] to [ ${source_path} ]."
+	if ! run_cmd ln -s "${source_path}" "${target_path}"; then
+		if [[ ${saved} -eq 1 && ! -e "${target_path}" && ! -L "${target_path}" ]]; then
+			mv "${backup_path}" "${target_path}" || fail "Could not restore [ ${backup_path} ]."
+		fi
+		fail "Could not link [ ${target_path} ]."
 	fi
 }
 
@@ -429,7 +473,7 @@ Usage:
   ./scripts/install.sh [--dry-run] --apps <brew|all|claude> [args...]
       Install apps.
 
-  ./scripts/install.sh [--dry-run] --conf <all|zsh|tmux|vim|neovim|ghostty>
+  ./scripts/install.sh [--dry-run] --conf <all|zsh|tmux|vim|neovim|ghostty|codex>
       Install config symlinks + related setup.
 
   ./scripts/install.sh [--dry-run] all
@@ -444,8 +488,8 @@ Usage:
   ./scripts/install.sh [--dry-run] --apps claude
       Install Claude-related tooling from `scripts/for_claude.sh`.
 
-  ./scripts/install.sh [--dry-run] --conf <all|zsh|tmux|vim|neovim|ghostty>
-      Install config symlinks + related setup.
+  ./scripts/install.sh [--dry-run] --conf codex
+      Link personal instructions, prompts and skills without installing apps.
 
 Options:
   --dry-run         Print actions without changing files.
@@ -645,7 +689,7 @@ else
 	exit 1
 fi
 
-commands=("all" "zsh" "tmux" "vim" "neovim" "ghostty")
+commands=("all" "zsh" "tmux" "vim" "neovim" "ghostty" "codex")
 command_found=0
 for command in "${commands[@]}"; do
 	if [[ "${command}" == "${1}" ]]; then
@@ -658,6 +702,16 @@ if [[ ${command_found} -ne 1 ]]; then
 	log_error "Unknown parameter: ${1}"
 	print_usage
 	exit 1
+fi
+
+if [[ "$1" == "codex" || "$1" == "all" ]]; then
+	log_section "Install config: codex"
+	for_each_codex_link check_codex_link "${config_path}" || exit 1
+	for_each_codex_link install_codex_link "${config_path}" || exit 1
+	if [[ "$1" == "codex" ]]; then
+		log_ok "Install completed in $((SECONDS - SCRIPT_START_SECONDS))s"
+		exit 0
+	fi
 fi
 
 case ${1} in

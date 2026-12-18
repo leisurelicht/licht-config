@@ -25,8 +25,10 @@ This repo is primarily a symlink-based config installer:
 │   ├── check.sh
 │   ├── for_claude.sh
 │   └── lib/
+│       ├── codex.sh
 │       └── log.sh
 ├── configs/
+│   ├── codex/        # personal instructions, prompts and skills
 │   ├── ghostty/
 │   ├── tmux/
 │   ├── vi/
@@ -46,10 +48,10 @@ This repo is primarily a symlink-based config installer:
 ./launcher.sh
 ./scripts/install.sh all [all|formula|cask]
 ./scripts/install.sh --apps [all|brew|claude] [all|formula|cask]
-./scripts/install.sh --conf [all|zsh|tmux|vim|neovim|ghostty]
+./scripts/install.sh --conf [all|zsh|tmux|vim|neovim|ghostty|codex]
 ./scripts/uninstall.sh all
 ./scripts/uninstall.sh --apps [brew|claude] [all|formula|cask]
-./scripts/uninstall.sh --conf [all|zsh|tmux|vim|neovim|ghostty]
+./scripts/uninstall.sh --conf [all|zsh|tmux|vim|neovim|ghostty|codex]
 ```
 
 ### Helper scripts
@@ -70,10 +72,11 @@ bash -n launcher.sh
 bash -n scripts/install.sh
 bash -n scripts/uninstall.sh
 bash -n scripts/check.sh
+bash -n scripts/lib/codex.sh
 
 # Optional, if installed
-shellcheck launcher.sh scripts/*.sh apps/*.sh
-shfmt -d launcher.sh scripts/*.sh apps/*.sh
+shellcheck -x -P SCRIPTDIR launcher.sh scripts/*.sh scripts/lib/*.sh apps/*.sh
+shfmt -d launcher.sh scripts/*.sh scripts/lib/*.sh apps/*.sh
 ```
 
 ### Submodule setup
@@ -94,6 +97,12 @@ These mappings are the core contract of the repo. When changing paths, update th
 | `configs/vi/vim/vimrc` | `~/.vimrc` |
 | `configs/vi/nvim` | `~/.config/nvim` |
 | `configs/ghostty` | `~/.config/ghostty` |
+| `configs/codex/{AGENTS,RTK,prompts}.md` | Same filenames in `~/.codex/` |
+| `configs/codex/commands/commit.md` | `~/.codex/commands/commit.md` and `~/.agents/commands/commit.md` |
+| `configs/codex/skills/{git-commit,cpw}` | Individual directories in `~/.agents/skills/` |
+| `configs/codex/skills/review-verification-protocol` | `~/.codex/skills/review-verification-protocol` |
+
+Keep the Codex link list in `scripts/lib/codex.sh`. Link only the listed files and individual skills. Credentials, runtime configuration, third-party packages, memories and sessions stay outside Git. Use `./scripts/check.sh` to test installation and restoration against a temporary home directory.
 
 Backup location:
 - repo backup directory: `backups/`
@@ -103,6 +112,7 @@ Backup location:
 ### 1. Config path changes
 
 If you move or rename anything under `configs/`, check all of:
+- `launcher.sh`
 - `scripts/install.sh`
 - `scripts/uninstall.sh`
 - `README.md`

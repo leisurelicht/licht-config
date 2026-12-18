@@ -35,6 +35,7 @@
   - Vim configuration
   - Neovim configuration based on [LazyVim](https://github.com/LazyVim/LazyVim)
   - Ghostty configuration
+  - Personal Codex instructions, prompts and skills
   - Install and uninstall scripts
   - Install scripts under `scripts/` and shared app install lists under `apps/`
 
@@ -42,7 +43,7 @@
 
 ## Maintenance status
 
-- Active: `configs/zsh`, `configs/tmux`, `configs/vi/vim`, `configs/ghostty`, `apps/`, `scripts/`, `scripts/install.sh`, `scripts/uninstall.sh`
+- Active: `configs/zsh`, `configs/tmux`, `configs/vi/vim`, `configs/ghostty`, `configs/codex`, `apps/`, `scripts/`, `scripts/install.sh`, `scripts/uninstall.sh`
 - Frozen: `configs/vi/nvim` (submodule)
 
 ## File structure
@@ -54,7 +55,7 @@
 ├── scripts // script implementations and shared shell libs
 ├── LICENSE
 ├── README.md
-└── configs // tmux, vim, neovim, zsh, ghostty configuration
+└── configs // tmux, vim, neovim, zsh, ghostty and codex configuration
 ```
 
 ## Quick Start
@@ -93,6 +94,27 @@ The launcher provides a guided TUI flow:
 - choose scope (`All`, `Apps only`, `Config only`)
 - select components step by step
 - preview commands before execution
+
+### Codex
+
+Edit [configs/codex](configs/codex/) to version personal instructions, prompts and skills. On a new machine, run the install command from this checkout. It only creates links and backups. Install Codex and RTK separately.
+
+```bash
+./scripts/install.sh --dry-run --conf codex
+./scripts/install.sh --conf codex
+./scripts/uninstall.sh --conf codex
+```
+
+| Source | Home link |
+| --- | --- |
+| `configs/codex/{AGENTS,RTK,prompts}.md` | Same filenames in `~/.codex/` |
+| `configs/codex/commands/commit.md` | `~/.codex/commands/commit.md` and `~/.agents/commands/commit.md` |
+| `configs/codex/skills/{git-commit,cpw}` | Individual directories in `~/.agents/skills/` |
+| `configs/codex/skills/review-verification-protocol` | `~/.codex/skills/review-verification-protocol` |
+
+The launcher and `--conf all` include Codex. Existing files and skill directories move to the ignored `backups/codex/` and `backups/agents/` trees. Reinstalling preserves the first backup. Uninstall restores it only when the link still points to this checkout.
+
+The [link list](scripts/lib/codex.sh) leaves credentials, `config.toml`, history, memory and third-party skills on each machine. Keep project instructions in their own repositories. [Prompt examples](configs/codex/prompts.md) are for manual use.
 
 ### Zsh
 

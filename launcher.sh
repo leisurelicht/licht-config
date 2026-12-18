@@ -58,6 +58,7 @@ CFG_TMUX=1
 CFG_VIM=1
 CFG_NEOVIM=0
 CFG_GHOSTTY=1
+CFG_CODEX=1
 
 MENU_RESULT=0
 MENU_BACK=0
@@ -352,8 +353,10 @@ menu_apps_multi() {
 
 menu_configs_multi() {
 	local idx=0
-	local options=("zsh" "tmux" "vim" "neovim" "ghostty")
-	local desc=("~/.zshrc and ~/.p10k.zsh" "~/.tmux.conf" "~/.vimrc" "~/.config/nvim" "~/.config/ghostty")
+	local options=("zsh" "tmux" "vim" "neovim" "ghostty" "codex")
+	# Display home-relative paths without expanding the tilde.
+	# shellcheck disable=SC2088
+	local desc=("~/.zshrc and ~/.p10k.zsh" "~/.tmux.conf" "~/.vimrc" "~/.config/nvim" "~/.config/ghostty" "~/.codex and ~/.agents (personal files only)")
 	local key i checked selected_total
 
 	MENU_BACK=0
@@ -372,6 +375,7 @@ menu_configs_multi() {
 			2) [[ ${CFG_VIM} -eq 1 ]] && checked="[x]" ;;
 			3) [[ ${CFG_NEOVIM} -eq 1 ]] && checked="[x]" ;;
 			4) [[ ${CFG_GHOSTTY} -eq 1 ]] && checked="[x]" ;;
+			5) [[ ${CFG_CODEX} -eq 1 ]] && checked="[x]" ;;
 			esac
 			if [[ ${idx} -eq ${i} ]]; then
 				printf "  %b>%b %s %b%-8s%b %s\n" "${C_ACCENT}" "${C_RESET}" "${checked}" "${C_TITLE}" "${options[i]}" "${C_RESET}" "${desc[i]}"
@@ -380,17 +384,17 @@ menu_configs_multi() {
 			fi
 		done
 
-		selected_total=$((CFG_ZSH + CFG_TMUX + CFG_VIM + CFG_NEOVIM + CFG_GHOSTTY))
+		selected_total=$((CFG_ZSH + CFG_TMUX + CFG_VIM + CFG_NEOVIM + CFG_GHOSTTY + CFG_CODEX))
 		printf "\n  Selected: %b%s%b\n" "${C_ACCENT}" "${selected_total}" "${C_RESET}"
 
 		print_frame_footer "[←/→] Move  [↑/↓] Navigate  [Space] Toggle  [Enter] Confirm  [Q] Quit"
 		key=$(read_key) || continue
 		case "${key}" in
 		$'\x1b[A'|k)
-			idx=$((idx - 1)); if [[ ${idx} -lt 0 ]]; then idx=4; fi
+			idx=$((idx - 1)); if [[ ${idx} -lt 0 ]]; then idx=$((${#options[@]} - 1)); fi
 			;;
 		$'\x1b[B'|j)
-			idx=$((idx + 1)); if [[ ${idx} -gt 4 ]]; then idx=0; fi
+			idx=$((idx + 1)); if [[ ${idx} -ge ${#options[@]} ]]; then idx=0; fi
 			;;
 		" ")
 			case ${idx} in
@@ -399,10 +403,11 @@ menu_configs_multi() {
 			2) if [[ ${CFG_VIM} -eq 1 ]]; then CFG_VIM=0; else CFG_VIM=1; fi ;;
 			3) if [[ ${CFG_NEOVIM} -eq 1 ]]; then CFG_NEOVIM=0; else CFG_NEOVIM=1; fi ;;
 			4) if [[ ${CFG_GHOSTTY} -eq 1 ]]; then CFG_GHOSTTY=0; else CFG_GHOSTTY=1; fi ;;
+			5) if [[ ${CFG_CODEX} -eq 1 ]]; then CFG_CODEX=0; else CFG_CODEX=1; fi ;;
 			esac
 			;;
 		""|$'\n'|$'\r')
-			if [[ $((CFG_ZSH + CFG_TMUX + CFG_VIM + CFG_NEOVIM + CFG_GHOSTTY)) -eq 0 ]]; then
+			if [[ ${selected_total} -eq 0 ]]; then
 				continue
 			fi
 			return 0
@@ -412,7 +417,7 @@ menu_configs_multi() {
 			return 0
 			;;
 		$'\x1b[C')
-			if [[ $((CFG_ZSH + CFG_TMUX + CFG_VIM + CFG_NEOVIM + CFG_GHOSTTY)) -eq 0 ]]; then
+			if [[ ${selected_total} -eq 0 ]]; then
 				continue
 			fi
 			return 0
@@ -451,8 +456,8 @@ build_commands() {
 	fi
 
 	if [[ "${SCOPE}" == "all" || "${SCOPE}" == "conf" ]]; then
-		local conf_selected=$((CFG_ZSH + CFG_TMUX + CFG_VIM + CFG_NEOVIM + CFG_GHOSTTY))
-		if [[ ${conf_selected} -eq 5 ]]; then
+		local conf_selected=$((CFG_ZSH + CFG_TMUX + CFG_VIM + CFG_NEOVIM + CFG_GHOSTTY + CFG_CODEX))
+		if [[ ${conf_selected} -eq 6 ]]; then
 			if [[ "${ACTION}" == "install" ]]; then
 				append_command "./scripts/install.sh --conf all"
 			else
@@ -473,6 +478,9 @@ build_commands() {
 			fi
 			if [[ ${CFG_GHOSTTY} -eq 1 ]]; then
 				if [[ "${ACTION}" == "install" ]]; then append_command "./scripts/install.sh --conf ghostty"; else append_command "./scripts/uninstall.sh --conf ghostty"; fi
+			fi
+			if [[ ${CFG_CODEX} -eq 1 ]]; then
+				append_command "./scripts/${ACTION}.sh --conf codex"
 			fi
 		fi
 	fi
@@ -495,6 +503,7 @@ print_preview() {
 	printf "  - configs/vi/vim/vimrc -> ~/.vimrc\n"
 	printf "  - configs/vi/nvim -> ~/.config/nvim\n"
 	printf "  - configs/ghostty -> ~/.config/ghostty\n"
+	printf "  - configs/codex -> personal files in ~/.codex and ~/.agents\n"
 
 	print_frame_footer "[←/→] Move  [Enter] Confirm  [Q] Quit"
 }
@@ -635,6 +644,7 @@ main_loop() {
 				CFG_VIM=1
 				CFG_NEOVIM=0
 				CFG_GHOSTTY=1
+				CFG_CODEX=1
 				;;
 			1)
 				SCOPE="apps"
@@ -648,6 +658,7 @@ main_loop() {
 				CFG_VIM=1
 				CFG_NEOVIM=0
 				CFG_GHOSTTY=1
+				CFG_CODEX=1
 				;;
 			esac
 			STEP=3

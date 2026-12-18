@@ -6,6 +6,8 @@ script_dir=$(
 )
 # shellcheck source=lib/log.sh
 source "${script_dir}/lib/log.sh"
+# shellcheck source=lib/codex.sh
+source "${script_dir}/lib/codex.sh"
 
 repo_root=$(
 	cd "${script_dir}/.." || exit
@@ -43,14 +45,14 @@ Usage:
   ./scripts/uninstall.sh --apps <brew|claude> [args...]
       Uninstall apps.
 
-  ./scripts/uninstall.sh --conf <all|zsh|tmux|vim|neovim|ghostty>
+  ./scripts/uninstall.sh --conf <all|zsh|tmux|vim|neovim|ghostty|codex>
       Remove managed symlinks and restore backups.
 
   ./scripts/uninstall.sh all
       Uninstall all apps (if `brew` exists) + all configs.
 
-  ./scripts/uninstall.sh --conf <all|zsh|tmux|vim|neovim|ghostty>
-      Remove managed symlinks and restore backups.
+  ./scripts/uninstall.sh --conf codex
+      Remove this checkout's Codex symlinks and restore the previous files.
 
   ./scripts/uninstall.sh --apps brew <brew_mode>
       Uninstall Homebrew formulae/casks listed in `apps/brew_lists.sh`.
@@ -277,6 +279,19 @@ move_path() {
 	fi
 }
 
+uninstall_codex_link() {
+	local source_path=$1 target_path=$2 backup_path=$3
+	if ! codex_link_matches "${source_path}" "${target_path}"; then
+		log_info "Skip unmanaged or absent path [ ${target_path} ]."
+		return 0
+	fi
+	log_step "Unlink [ ${target_path} ]."
+	remove_path "${target_path}" "Codex symlink"
+	if [[ -e "${backup_path}" || -L "${backup_path}" ]]; then
+		move_path "${backup_path}" "${target_path}" "Codex backup"
+	fi
+}
+
 init_log_style
 SCRIPT_START_SECONDS=${SECONDS}
 parse_flags "$@"
@@ -345,7 +360,7 @@ apps)
 	;;
 esac
 
-commands=("all" "zsh" "tmux" "vim" "neovim" "ghostty")
+commands=("all" "zsh" "tmux" "vim" "neovim" "ghostty" "codex")
 command_found=0
 for command in "${commands[@]}"; do
 	if [[ "${command}" == "${1}" ]]; then
@@ -358,6 +373,11 @@ if [[ ${command_found} -ne 1 ]]; then
 	log_error "Unknown parameter: ${1}"
 	print_usage
 	exit 1
+fi
+
+if [[ "${1}" == "all" || "${1}" == "codex" ]]; then
+	log_section "Uninstall config: codex"
+	for_each_codex_link uninstall_codex_link "${config_path}" || exit 1
 fi
 
 if [[ "${1}" == "all" || "${1}" == "tmux" ]]; then
