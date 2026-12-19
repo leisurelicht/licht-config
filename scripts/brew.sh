@@ -195,6 +195,11 @@ for item in "${BREW_ITEMS[@]}"; do
 		continue
 	fi
 
+	if [[ "$BREW_ITEM_TYPE:$BREW_ITEM_TAP/$BREW_ITEM_NAME" == "cask:alexstrnik/browserino/browserino" ]]; then
+		log_step "Trusting Browserino cask"
+		run_item "browserino (trust)" brew trust --cask "$BREW_ITEM_TAP/$BREW_ITEM_NAME" || continue
+	fi
+
 	log_step "Installing ${BREW_ITEM_TYPE} ${BREW_ITEM_NAME}"
 	label=$BREW_ITEM_TYPE
 	case "$module" in

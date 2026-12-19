@@ -162,6 +162,9 @@ MOCK
 #!/bin/bash
 case "$*" in
 	"list --formula -1 git") exit 0 ;;
+	"trust --cask alexstrnik/browserino/browserino")
+		if [[ -n ${FAIL_TRUST:-} ]]; then echo 'Error: trust failed' >&2; exit 1; fi
+		;;
 	"tap bad/source"|"tap daipeihust/tap") echo 'fatal: tap unavailable' >&2; exit 2 ;;
 	"install --cask failed-cask") echo 'Error: untrusted tap' >&2; echo 'See help'; exit 3 ;;
 	"install broken") exit 4 ;;
@@ -191,6 +194,14 @@ MOCK
 	cp vim zsh
 	chmod +x brew rtk uname curl vim zsh
 	export SHELL=/bin/zsh XDG_DATA_HOME="$scratch/data"
+	scripts/brew.sh cask base >out
+	[[ $(grep -E '^(trust|install) --cask .*browserino$' calls) == $'trust --cask alexstrnik/browserino/browserino\ninstall --cask browserino' ]] ||
+		fail "Expected Browserino cask trust before install"
+	rm calls
+	if FAIL_TRUST=1 scripts/brew.sh cask base >out 2>&1; then fail "Ignored trust failure"; fi
+	grep -q 'trust failed' out || fail "Missing trust failure reason"
+	if grep -qx 'install --cask browserino' calls; then fail "Installed after trust failure"; fi
+	rm calls
 	check_modules
 	log_step "Dippy hook lifecycle in temporary HOME"
 	local settings="$HOME/.claude/settings.json"
