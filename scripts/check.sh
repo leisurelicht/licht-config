@@ -26,6 +26,7 @@ check_shell_syntax() {
 	bash -n "${repo_root}/scripts/lib/chatgpt.sh"
 	bash -n "${repo_root}/scripts/lib/environment.sh"
 	bash -n "${repo_root}/scripts/lib/failures.sh"
+	bash -n "${repo_root}/scripts/lib/log.sh"
 	bash -n "${repo_root}/scripts/install.sh"
 	bash -n "${repo_root}/scripts/uninstall.sh"
 	bash -n "${repo_root}/scripts/brew.sh"
@@ -35,6 +36,13 @@ check_shell_syntax() {
 	bash -n "${repo_root}/apps/chatgpt_lists.sh"
 }
 
+mock_chatgpt_app() {
+	local contents="$1/ChatGPT.app/Contents"
+	mkdir -p "$contents/MacOS"
+	touch "$contents/Info.plist" "$contents/MacOS/ChatGPT"
+	chmod +x "$contents/MacOS/ChatGPT"
+}
+
 check_launcher_choices() (
 	log_step "Launcher defaults and optional modules"
 	local scratch defaults
@@ -42,16 +50,23 @@ check_launcher_choices() (
 	trap 'rm -rf "$scratch"' EXIT
 	cd "$scratch" || exit 1
 	scratch=$PWD
-	export HOME="$scratch"
+	export HOME="$scratch" LICHT_APPLICATIONS_DIR="$scratch/System Applications"
 	mkdir -p scripts/lib apps
 	cp "$repo_root"/apps/*_lists.sh apps/
-	cp "$repo_root/scripts/lib/environment.sh" scripts/lib/
+	cp "$repo_root"/scripts/lib/{environment,chatgpt}.sh scripts/lib/
 	touch scripts/install.sh scripts/uninstall.sh scripts/lib/failures.sh
 	chmod +x scripts/install.sh scripts/uninstall.sh
+	# Simulate the launcher growing on disk while the Apps menu is open.
+	# Bash must not read the new tail after q returns from the menu.
+	echo 'brew() { printf "exit 99\n" >>quit.sh; }' >quit.sh
+	sed '/^if .* -t 0 /,/^fi$/d' "$repo_root/launcher.sh" >>quit.sh
+	bash quit.sh <<< $'\n\njq' >screen || fail "Quitting Apps read a modified launcher"
+	grep -q '^exit 99$' quit.sh || fail "Apps did not exercise the in-flight update"
 	# Drive the real menus, stopping at preview. EOF exits the menu without confirming.
-	sed -e '/^if .* -t 0 /,/^fi$/d' -e '/^main_loop$/d' \
+	sed -e '/^if .* -t 0 /,/^fi$/d' -e '/^main_loop;/d' \
 		"$repo_root/launcher.sh" >launcher.sh
 	cat >>launcher.sh <<'LAUNCH'
+uname() { echo "${MOCK_OS:-Darwin}"; }
 brew() {
 	echo "$*" >>queries
 	case ${BREW_STATE:-mixed} in
@@ -69,11 +84,17 @@ print_preview() { print_preview_summary >summary; print_preview_commands >detail
 main_loop 3>&1 >screen
 LAUNCH
 	defaults=$'./scripts/install.sh --conf zsh\n./scripts/install.sh --conf tmux\n./scripts/install.sh --conf vim\n./scripts/install.sh --conf neovim\n./scripts/install.sh --conf ghostty'
-	[[ $(BREW_STATE=empty bash launcher.sh <<< $'\n\n\n') == $'./scripts/install.sh --apps base all\n'"$defaults" ]] || fail "Wrong Launcher defaults"
+	[[ $(COLUMNS=102 LINES=36 BREW_STATE=empty bash launcher.sh <<< $'\n\n\n') == $'./scripts/install.sh --apps base all\n'"$defaults" ]] || fail "Wrong Launcher defaults"
 	grep -q 'Environment  ·  5' summary && grep -q '+.* Zsh .* Tmux .* Vim' summary && grep -q '+.* Neovim .* Ghostty' summary || fail "Missing environment names in mixed preview"
 	if grep -Eq 'claude-code|chatgpt|rtk \(shared\)|/3 selected' screen; then fail "Inactive module grids should be collapsed"; fi
+	# Tall screens add space between modules, never between a label and its description.
+	grep -q '] Claude .*Claude Code and shell integrations' screen || fail "Wrapped Claude description"
+	grep -q '] ChatGPT .*ChatGPT desktop app and Codex CLI' screen || fail "Wrapped ChatGPT description"
+	grep -Eq '^ {33}[^ ]*● Installed.*Unknown' screen || fail "Apps legend not centered"
+	grep -Eq '^ {25}[^ ]*● Installed.*Other config' screen || fail "Environment legend not centered"
 	[[ $(bash launcher.sh <<< $'\nj\nbpa\nj j ') == $'./scripts/install.sh --apps base formula\n./scripts/install.sh --apps claude all cask:claude-code,formula:rtk\n./scripts/install.sh --apps chatgpt all cask:codex,formula:rtk' ]] || fail "Base mode affected optional apps"
-	grep -q 'Packages selected  18' summary && grep -q 'Shared RTK counted once' summary || fail "Wrong shared package count"
+	grep -q 'Packages selected  19' summary && grep -q 'Shared RTK counted once' summary || fail "Wrong shared package count"
+	grep -q '+.* im-select' summary || fail "Missing im-select in macOS Base preview"
 	grep -q '✓.* mycli' summary && grep -q '+.* claude-code' summary || fail "Missing package states in preview"
 	if grep -Eq 'google-chrome|chatgpt|dippy' summary; then fail "Preview included unselected packages"; fi
 	local label description
@@ -96,8 +117,14 @@ LAUNCH
 	local picks
 	picks=$(bash launcher.sh <<< $'\nj\n')
 	[[ $picks == './scripts/install.sh --apps base all formula:wget,'* && $picks == *cask:itsycal* && $picks != *mycli* && $picks != *google-chrome* ]] || fail "Expected only missing Base packages"
+	[[ $picks == *formula:im-select,* ]] || fail "Missing im-select in macOS Base defaults"
+	[[ $(MOCK_OS=Linux bash launcher.sh <<< $'\nj\n') == "${picks/formula:im-select,/}" ]] || fail "Unexpected Linux Base packages"
 	[[ $(BREW_STATE=unknown bash launcher.sh <<< $'\n\n\n') == "$defaults" ]] || fail "Unknown status should skip Base and allow Environment"
 	[[ $(bash launcher.sh <<< $'\nj\npaajjjjjj \n') == './scripts/install.sh --apps base all cask:google-chrome' ]] || fail "Wrong cross-group navigation"
+	# Down follows the visible column count after a resize.
+	[[ $(COLUMNS=64 LINES=20 bash launcher.sh <<< $'\nj\npaaj \n') == './scripts/install.sh --apps base all formula:git' ]] || fail "Wrong two-column navigation"
+	[[ $(COLUMNS=40 LINES=16 bash launcher.sh <<< $'\nj\npaaj \n') == './scripts/install.sh --apps base all formula:wget' ]] || fail "Wrong single-column navigation"
+	grep -q '↓.*○' screen && grep -q 'Toggle' screen || fail "Missing scroll indicator or picker shortcuts"
 	[[ $(bash launcher.sh <<< $'\nj\npaa l \n') == './scripts/install.sh --apps base all formula:mycli,formula:wget' ]] || fail "Wrong individual picks"
 	[[ $(bash launcher.sh <<< $'\nj\npaa\nj ') == './scripts/install.sh --apps claude all cask:claude-code,formula:rtk' ]] || fail "Empty picks enabled Base"
 	[[ $(bash launcher.sh <<< $'\nj\nbbpaa \n') == './scripts/install.sh --apps base cask cask:google-chrome' ]] || fail "Wrong cask pick"
@@ -120,6 +147,14 @@ LAUNCH
 		[[ $(BREW_STATE=$state bash launcher.sh <<< $'j\nj\npjq') == '' ]] || fail "Unexpected uninstall with $state inventory"
 		grep -q '0/0 selected' screen || fail "Expected empty $state inventory"
 	done
+
+	mock_chatgpt_app "$LICHT_APPLICATIONS_DIR"
+	[[ $(BREW_STATE=empty bash launcher.sh <<< $'\nj\n jj ') == './scripts/install.sh --apps chatgpt all cask:codex,formula:rtk' ]] || fail "Preselected standalone ChatGPT"
+	grep -q '●.* chatgpt ' screen || fail "Missing standalone ChatGPT status"
+	BREW_STATE=empty bash launcher.sh <<< $'\nj\n jjpl \n' >/dev/null
+	grep -q '✓.* chatgpt' summary || fail "Preview missed standalone ChatGPT"
+	BREW_STATE=empty bash launcher.sh <<< $'j\nj\njj q' >/dev/null
+	if grep -q '●.* chatgpt ' screen; then fail "Offered standalone ChatGPT for removal"; fi
 
 	[[ $(bash launcher.sh <<< $'j\njj\nj k q') == "" ]] || fail "Empty uninstall generated commands"
 	grep -q 'No managed configurations' screen || fail "Missing empty uninstall message"
@@ -161,9 +196,19 @@ check_modules() {
 	rm calls
 	if scripts/install.sh --apps base formula formula:wget,cask:obsidian >out 2>&1; then fail "Accepted mismatched picks"; fi
 	if grep -q '^install ' calls 2>/dev/null; then fail "Installed invalid selection"; fi
+	if FAIL_TRUST=1 scripts/install.sh --apps base formula formula:im-select >out 2>&1; then fail "Ignored Base im-select trust failure"; fi
+	grep -q 'im-select (trust): Error: trust failed' out && [[ ! -e im-select-installed ]] || fail "Base installed im-select without trust"
+	rm calls
 	scripts/install.sh --apps base >out
 	if grep -Eq 'claude|chatgpt|dippy|ghostty|^rtk init' calls; then fail "Base included an optional component"; fi
 	grep -q '^install rtk$' calls || fail "Base missed shared RTK"
+	[[ -e im-select-installed ]] || fail "Base missed im-select"
+	scripts/install.sh --conf vim >out
+	scripts/install.sh --apps base formula formula:im-select >out
+	[[ $(grep -E '^(tap daipeihust/tap|trust .*im-select|install im-select)$' calls) == $'tap daipeihust/tap\ntrust --formula daipeihust/tap/im-select\ninstall im-select' ]] ||
+		fail "Base and Vim should trust and install im-select only once"
+	scripts/uninstall.sh --apps base all formula:im-select >out
+	[[ ! -e im-select-installed ]] || fail "Could not remove im-select from Base"
 	local action
 	for action in install uninstall; do
 		if "scripts/$action.sh" --apps brew all >out 2>&1; then fail "$action accepted obsolete brew module"; fi
@@ -190,6 +235,12 @@ check_modules() {
 	echo 'original instructions' >.codex/AGENTS.md
 	echo '{"hooks":{"Stop":[]}}' >original-hooks
 	cp original-hooks .codex/hooks.json
+	mock_chatgpt_app "$HOME/Applications"
+	scripts/install.sh --apps chatgpt all cask:chatgpt >out
+	grep -Fq "Keeping existing $HOME/Applications/ChatGPT.app" out || fail "Missed standalone ChatGPT"
+	scripts/uninstall.sh --apps chatgpt all cask:chatgpt >out
+	[[ ! -s calls && -x Applications/ChatGPT.app/Contents/MacOS/ChatGPT ]] || fail "Managed standalone ChatGPT through Homebrew"
+	mv Applications/ChatGPT.app/Contents/MacOS/ChatGPT incomplete-app
 	scripts/install.sh --apps chatgpt all cask:chatgpt >out
 	[[ -e chatgpt-installed && ! -e codex-installed && ! -L .codex/AGENTS.md ]] || fail "ChatGPT changed Codex setup"
 	cmp original-hooks .codex/hooks.json || fail "ChatGPT changed hooks"
@@ -269,15 +320,21 @@ check_run_output() (
 	cd "$scratch" || exit 1
 	export HOME="$PWD"
 	mkdir -p scripts/lib
-	cp "$repo_root"/scripts/lib/{environment.sh,failures.sh,run_output.py} scripts/lib/
+	cp "$repo_root"/scripts/lib/{environment.sh,failures.sh,log.sh,run_output.py} scripts/lib/
 	touch scripts/install.sh scripts/uninstall.sh
 	chmod +x scripts/install.sh scripts/uninstall.sh
-	sed '/^main_loop$/d' "$repo_root/launcher.sh" >launcher.sh
+	sed '/^main_loop;/d' "$repo_root/launcher.sh" >launcher.sh
 	cat >>launcher.sh <<'LAUNCH'
+im-select() { :; }
+if [[ ${1:-} == menu ]]; then
+	main_loop
+	exit $?
+fi
 ACTION=install
 if [[ ${1:-} == history ]]; then
 	COMMANDS=("bash first.sh" "bash last.sh")
-	run_commands
+	STEP=6
+	main_loop
 	exit $?
 fi
 draw_run_screen 0 1 0 0 "bash sample.sh"
@@ -297,22 +354,60 @@ printf '\nSample error\n' >&2
 exit 17
 SAMPLE
 	cat >first.sh <<'SAMPLE'
+if [[ -n $TEST_FILTER ]]; then
+	echo "Info: error count 0"
+	read -r answer
+	[[ $answer == fF ]] || exit 6
+	echo "Warning: earlier diagnostic"
+fi
 for ((i = 1; i <= 250; i++)); do echo "first line $i"; done
 read -r answer
 [[ $answer == next ]] || exit 2
 SAMPLE
 	cat >last.sh <<'SAMPLE'
+source scripts/lib/log.sh
+init_log_style
 echo second-ready
+if [[ -n $TEST_FILTER ]]; then printf 'Continue? '; fi
 read -r answer
 [[ $answer == jk ]] || exit 3
+if [[ -n $TEST_FILTER ]]; then
+	printf '\n[ WARN  ] compact warning\n'
+	printf 'fatal: tool failed\n' >&2
+else
+	log_warn "warning while paused"
+fi
 echo background-message
 read -r answer
 [[ $answer == yes ]] || exit 4
-echo last-message >&2
+log_section "Sample section"
+log_warn "$(printf '%056d' 0)continuation"
+log_error "last-message"
 exit 17
 SAMPLE
 	python3 - <<'PY'
 import fcntl, os, pty, re, select, struct, subprocess, termios
+from scripts.lib.run_output import IssueFilter, LogPanel, SGR
+
+warning = "17:15:20  WARN    │ retrying\n                    more details\n"
+messages = "17:15:19  INFO    │ starting\n" + warning + "Info: error count 0\nErrors: 0\nWarnings: 0\n"
+for chunk in (1, 2, 8, len(messages)):
+    issues = IssueFilter()
+    assert "".join(issues.feed(messages[i:i + chunk])
+                   for i in range(0, len(messages), chunk)) == warning
+    assert issues.counts == (1, 0)
+    for char in "\033[31m[ERROR]\033[0m broken\n✗ FAILED  ·  exit 1\nFailed items and reasons:\n  - item\n":
+        issues.feed(char)
+    assert issues.counts == (1, 1)
+
+panel = LogPanel(76, "", "test")
+panel.interactive = True
+panel.issues.warnings, panel.issues.errors = 123, 45
+for panel.width in range(1, 77):
+    divider = SGR.sub("", panel.divider())
+    assert len(divider) == panel.width
+    if panel.width >= 12:
+        assert "123" in divider and "45" in divider
 
 for columns in (80, 120, 159):
     master, slave = pty.openpty()
@@ -354,7 +449,48 @@ for columns in (80, 120, 159):
 
 master, slave = pty.openpty()
 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
-env = dict(os.environ, TERM="xterm-256color", TMPDIR=os.getcwd())
+env = dict(os.environ, TERM="xterm-256color", TMPDIR=os.getcwd(),
+           LOG_THEME="fancy", LOG_SHOW_TIME="1", NO_COLOR="")
+# Check stdout and stderr separately. Redirected errors must stay plain.
+example = r"""source scripts/lib/log.sh
+init_log_style
+log_step 'Test 100% \path'
+log_error 'Sample failure'
+"""
+for options in ({"LOG_SHOW_TIME": "0"}, {"NO_COLOR": "1"}, {"LOG_THEME": "minimal"}):
+    proc = subprocess.run(["bash", "-c", example], env={**env, **options},
+                          stdout=slave, stderr=subprocess.PIPE, check=True)
+    assert select.select([master], [], [], 5)[0]
+    output = os.read(master, 4096)
+    assert b"Sample failure" in proc.stderr and b"\033" not in proc.stderr
+    assert b"Test 100% \\path" in output and b"[]" not in output + proc.stderr
+    if "NO_COLOR" in options:
+        assert b"\033" not in output
+    if "LOG_THEME" in options:
+        assert b"[ STEP  ]" in output
+    if "LOG_SHOW_TIME" in options:
+        assert re.sub(rb"\033\[[0-9;]*m", b"", output).startswith(b"STEP")
+
+enter_screen = b"\033[?1049h"
+leave_screen = b"\033[?1049l"
+proc = subprocess.Popen(["bash", "launcher.sh", "menu"], env=env,
+                        stdin=slave, stdout=slave, stderr=slave)
+try:
+    data = b""
+    while b"Choose Action" not in data:
+        assert select.select([master], [], [], 5)[0], data[-150:]
+        data += os.read(master, 16384)
+    os.write(master, b"q")
+    while leave_screen not in data:
+        assert select.select([master], [], [], 5)[0], data[-150:]
+        data += os.read(master, 16384)
+    assert proc.wait(timeout=5) == 0
+    assert data.startswith(enter_screen) and data.endswith(leave_screen)
+finally:
+    if proc.poll() is None:
+        proc.kill()
+        proc.wait()
+
 proc = subprocess.Popen(["bash", "launcher.sh", "history"], env=env,
                         stdin=slave, stdout=slave, stderr=slave)
 
@@ -367,6 +503,11 @@ def scroll(keys=b"", token=b"Press Enter"):
         buf += os.read(master, 16384)
     return buf.split(b"\033[2J")[-1]
 
+def check_counts(frame, warnings, errors):
+    plain = SGR.sub("", frame.decode())
+    counts = re.findall(r"WARN (\d+)  ERROR (\d+)", plain)
+    assert counts and counts[-1] == (str(warnings), str(errors)), plain[-400:]
+
 try:
     assert b"Live" in scroll(token=b"first line 250")
     os.write(master, b"\033[")
@@ -374,20 +515,60 @@ try:
     assert b"first line 1" in paused and b"second-ready" not in paused
     following = scroll(b"next\n", b"History")
     assert b"Current [2/2]" in following and b"first line 1" in following
-    os.write(master, b"jk\n")
-    assert not select.select([master], [], [], 0.25)[0]
+    update = scroll(b"jk\n", b"WARN 1")
+    check_counts(update, 1, 0)
+    assert b"History" in update and b"warning while paused" not in update
+    assert b"background-message" not in update and b"first line" not in update
     assert b"first line 1" in scroll(b"\033[B", b"History")
     latest = scroll(b"\033[B" * 300, b"Live")
     assert b"background-message" in latest and b"second-ready" in latest
-    assert b"jk" not in latest
+    assert b"warning while paused" in latest and b"jk" not in latest
     screen = scroll(b"yes\n")
+    check_counts(screen, 2, 1)
     assert b"success=1 failed=1" in screen and b"last-message" in screen, screen[-500:]
+    assert b"Sample section" in screen and b"\033[1;38;5;221mWARN" in screen
+    assert b"\033[1;38;5;203mERROR" in screen and b" " * 32 + b"continuation" in screen
+    assert re.search(r"✓ OK  ·  \d+s", screen.decode())
+    assert re.search(r"✗ FAILED  ·  exit 17  ·  \d+s", screen.decode())
     assert b"Failed items and reasons" in screen and b"[1/2] bash first.sh" not in screen
     top = scroll(b"\033[A" * 300)
     assert b"[1/2] bash first.sh" in top and b"first line 1" in top, top[:300]
     assert b"[1/2] bash first.sh" not in scroll(b"\033[B")
     assert b"[1/2] bash first.sh" in scroll(b"\033[A")
     assert b"last-message" in scroll(b"\033[B" * 300)
+    os.write(master, b"\n")
+    assert proc.wait(timeout=5) == 1
+    assert select.select([master], [], [], 5)[0]
+    assert os.read(master, 16384).endswith(leave_screen)
+    assert not any(name.startswith("licht-run.") for name in os.listdir("."))
+
+    proc = subprocess.Popen(["bash", "launcher.sh", "history"], env=dict(env, TEST_FILTER="1"),
+                            stdin=slave, stdout=slave, stderr=slave)
+    toggle = b"\x06"
+    assert b"[Ctrl+F]" in scroll(token=b"error count 0")
+    empty = scroll(toggle, b"No warnings or errors")
+    check_counts(empty, 0, 0)
+    assert b"error count 0" not in empty
+    check_counts(scroll(b"fF\n", b"earlier diagnostic"), 1, 0)
+    assert b"first line 250" in scroll(toggle, b"All logs")
+    filtered = scroll(toggle, b"Warnings + errors")
+    check_counts(filtered, 1, 0)
+    assert b"earlier diagnostic" in filtered and b"first line" not in filtered
+    following = scroll(b"next\n", b"Continue?")
+    check_counts(following, 1, 0)
+    assert b"Warnings + errors" in following and b"second-ready" not in following
+    live = scroll(b"jk\n", b"tool failed")
+    check_counts(live, 2, 1)
+    assert b"compact warning" in live and b"background-message" not in live
+    errors = scroll(b"yes\n")
+    check_counts(errors, 3, 2)
+    assert b"Warnings + errors" in errors and b"last-message" in errors
+    assert b"continuation" in errors and b"Sample section" not in errors
+    assert b"FAILED" in errors and b"Command failed (exit 17)" in errors
+    all_logs = scroll(toggle)
+    check_counts(all_logs, 3, 2)
+    assert b"background-message" in all_logs
+    assert b"background-message" not in scroll(toggle)
     os.write(master, b"\n")
     assert proc.wait(timeout=5) == 1
     assert not any(name.startswith("licht-run.") for name in os.listdir("."))
@@ -412,7 +593,7 @@ check_install_failures() (
 	cd "$scratch" || exit 1
 	mkdir configs
 	cp -R "$repo_root/configs/chatgpt" "$repo_root/configs/ghostty" configs/
-	export MOCK_HOME="$HOME" LOG_THEME=minimal
+	export MOCK_HOME="$HOME" LOG_THEME=minimal LICHT_APPLICATIONS_DIR="$scratch/System Applications"
 	cat >rtk <<'MOCK'
 #!/bin/bash
 set -e
@@ -431,10 +612,28 @@ MOCK
 #!/bin/bash
 case "$*" in
 	"list --formula -1 git") exit 0 ;;
-	"trust --cask alexstrnik/browserino/browserino")
+	"info --cask browserino"|"info --cask --json=v2 browserino")
+		echo 'Warning: Calling string comparison format for `depends_on macos:` is deprecated!' >&2
+		case "${BROWSERINO_STATUS:-active}" in
+		deprecated) echo '{"casks":[{"deprecated":true,"deprecation_reason":"discontinued"}]}' ;;
+		no_reason) echo '{"casks":[{"deprecated":true,"deprecation_reason":null}]}' ;;
+		unavailable) echo '{"casks":[{"deprecated":true}]}'; exit 1 ;;
+		*) echo '{"casks":[{"deprecated":false}]}' ;;
+		esac
+		;;
+	"trust --cask alexstrnik/browserino/browserino"|"trust --cask wxtsky/tap/codeisland"|\
+	"trust --formula ldayton/dippy/dippy"|"trust --formula daipeihust/tap/im-select")
 		if [[ -n ${FAIL_TRUST:-} ]]; then echo 'Error: trust failed' >&2; exit 1; fi
 		;;
-	"tap bad/source"|"tap daipeihust/tap") echo 'fatal: tap unavailable' >&2; exit 2 ;;
+	trust*) echo "Error: unexpected trust request: $*" >&2; exit 1 ;;
+	"tap bad/source") echo 'fatal: tap unavailable' >&2; exit 2 ;;
+	"tap daipeihust/tap")
+		if [[ -n ${FAIL_IM_SELECT_TAP:-} ]]; then echo 'fatal: tap unavailable' >&2; exit 2; fi
+		;;
+	"list --formula im-select"|"list --formula -1 im-select") test -f im-select-installed; exit $? ;;
+	"install im-select") touch im-select-installed ;;
+	"uninstall im-select") rm -f im-select-installed ;;
+	"list --cask codeisland") test -f codeisland-installed; exit $? ;;
 	"install --cask failed-cask") echo 'Error: untrusted tap' >&2; echo 'See help'; exit 3 ;;
 	"install broken") exit 4 ;;
 	"install failed-formula") echo 'Error: formula unavailable' >&2; exit 5 ;;
@@ -468,19 +667,40 @@ MOCK
 	scripts/brew.sh cask base >out
 	[[ $(grep -E '^(trust|install) --cask .*browserino$' calls) == $'trust --cask alexstrnik/browserino/browserino\ninstall --cask browserino' ]] ||
 		fail "Expected Browserino cask trust before install"
+	[[ $(grep -E '^(tap wxtsky/tap|(trust|install) --cask .*codeisland)$' calls) == $'tap wxtsky/tap\ntrust --cask wxtsky/tap/codeisland\ninstall --cask codeisland' ]] ||
+		fail "Expected CodeIsland tap and cask trust before install"
+	rm calls
+	BROWSERINO_STATUS=deprecated scripts/brew.sh cask base cask:browserino >out 2>&1
+	grep -q 'Reason: discontinued' out || fail "Missing cask deprecation reason"
+	BROWSERINO_STATUS=no_reason scripts/brew.sh cask base cask:browserino >out 2>&1
+	grep -q 'browserino is deprecated' out || fail "Ignored deprecation without a reason"
+	if grep -Eq '^(trust|install) ' calls; then fail "Trusted or installed a deprecated cask"; fi
+	BROWSERINO_STATUS=unavailable scripts/brew.sh cask base cask:browserino >out
+	grep -qx 'install --cask browserino' calls || fail "Failed info query blocked installation"
 	rm calls
 	if FAIL_TRUST=1 scripts/brew.sh cask base >out 2>&1; then fail "Ignored trust failure"; fi
-	grep -q 'trust failed' out || fail "Missing trust failure reason"
-	if grep -qx 'install --cask browserino' calls; then fail "Installed after trust failure"; fi
+	grep -q 'browserino (trust): Error: trust failed' out && grep -q 'codeisland (trust): Error: trust failed' out || fail "Missing cask trust failure"
+	if grep -Eq '^install --cask (browserino|codeisland)$' calls; then fail "Installed after trust failure"; fi
+	grep -qx 'install --cask masscode' calls || fail "Trust failure blocked unrelated casks"
 	rm calls
+	touch codeisland-installed
+	scripts/install.sh --apps base all cask:codeisland >out
+	[[ ! -s calls ]] || fail "Changed trust for installed CodeIsland"
+	rm codeisland-installed
 	check_modules
 	log_step "Dippy hook lifecycle in temporary HOME"
 	local settings="$HOME/.claude/settings.json"
 	scripts/install.sh --dry-run --apps claude >out
-	[[ ! -e "$settings" && ! -e installed ]] || fail "Dry run changed Dippy"
+	[[ ! -e "$settings" && ! -e installed && ! -s calls ]] || fail "Dry run changed Dippy"
+	if FAIL_TRUST=1 scripts/install.sh --apps claude all formula:dippy >out 2>&1; then fail "Ignored Dippy trust failure"; fi
+	grep -q 'dippy (trust): Error: trust failed' out || fail "Missing Dippy trust failure"
+	[[ ! -e "$settings" && ! -e installed ]] || fail "Installed Dippy or its hook after trust failure"
+	rm calls
 	scripts/install.sh --apps claude >out
 	cp "$settings" generated
 	scripts/install.sh --apps claude >out
+	[[ $(grep -E '^(tap ldayton/dippy|trust .*|install dippy)$' calls) == $'tap ldayton/dippy\ntrust --formula ldayton/dippy/dippy\ninstall dippy' ]] ||
+		fail "Expected Dippy trust once before installation"
 	cmp generated "$settings" || fail "Repeated install changed settings"
 	grep -q '"command": "dippy"' "$settings" || fail "Missing Dippy hook"
 	scripts/uninstall.sh --apps claude >out
@@ -513,7 +733,7 @@ MOCK
 	[[ ! -s calls ]] || fail "Dry run executed Homebrew installs"
 
 	# Exercise the final launcher step without a terminal or interactive menus.
-	sed -e '/^if .* -t 0 /,/^fi$/d' -e '/^main_loop$/d' "$repo_root/launcher.sh" >launcher.sh
+	sed -e '/^if .* -t 0 /,/^fi$/d' -e '/^main_loop;/d' "$repo_root/launcher.sh" >launcher.sh
 	cat >>launcher.sh <<'LAUNCH'
 STEP=6
 ACTION=install
@@ -547,16 +767,52 @@ LAUNCH
 		fail "Unexpected failure on clean run"
 	fi
 
+	rm calls
 	result=0
-	scripts/install.sh --conf vim >out 2>&1 || result=$?
+	FAIL_IM_SELECT_TAP=1 scripts/install.sh --conf vim >out 2>&1 || result=$?
 	[[ $result == 1 ]] && grep -q 'im-select (tap daipeihust/tap)' out || fail "Missing config tap failure"
 	grep -q '^install curl$' calls || fail "Skipped dependency after tap failure"
-	if grep -q '^install im-select$' calls; then fail "Used a failed tap"; fi
+	if grep -Eq '^(trust .*|install im-select)$' calls; then fail "Used a failed tap"; fi
+	rm calls
+	scripts/install.sh --dry-run --conf neovim >out
+	grep -q 'brew trust --formula daipeihust/tap/im-select' out || fail "Missing im-select trust preview"
+	if grep -Eq '^(trust|tap|install) ' calls; then fail "Dry run changed Homebrew"; fi
+	if FAIL_TRUST=1 scripts/install.sh --conf vim >out 2>&1; then fail "Ignored im-select trust failure"; fi
+	grep -q 'im-select (trust): Error: trust failed' out || fail "Missing im-select trust failure"
+	if grep -qx 'install im-select' calls; then fail "Installed im-select after trust failure"; fi
+	grep -qx 'install curl' calls || fail "Trust failure blocked remaining dependencies"
+	rm calls
+	scripts/install.sh --conf vim >out
+	scripts/install.sh --conf vim >out
+	[[ $(grep -E '^(tap daipeihust/tap|trust .*|install im-select)$' calls) == $'tap daipeihust/tap\ntrust --formula daipeihust/tap/im-select\ninstall im-select' ]] ||
+		fail "Expected im-select trust once before installation"
 
 	result=0
 	scripts/install.sh --conf zsh >out 2>&1 || result=$?
 	[[ $result == 1 ]] || fail "Download failures were ignored"
 	[[ $(grep -Ec '^  - (g|NVM|zinit): Error: offline' out) == 3 ]] || fail "Missing download failures"
+
+	# Use real Vim, when available, with a local stand-in for vim-plug.
+	mv vim vim.mock
+	if command -v vim >/dev/null; then
+		printf '#!/bin/bash\necho daipeihust/tap\n' >brew
+		mkdir -p configs/vi/vim
+		cat >configs/vi/vim/vimrc <<'VIM'
+command! -nargs=* PlugInstall call writefile([<q-args>], "vim-args")
+colorscheme missing-until-installed
+VIM
+		scripts/install.sh --dry-run --conf vim >out
+		[[ ! -e vim-args ]] || fail "Vim dry run installed plugins"
+		scripts/install.sh --conf vim >out 2>&1 || fail "Vim first install failed"
+		grep -qx -- '--sync' vim-args || fail "Did not wait for Vim plugins"
+		if grep -q $'\033' out; then fail "Vim emitted terminal control codes"; fi
+		echo 'command! -nargs=* PlugInstall call setline(1, ["x ale:", "    download failed"])' >configs/vi/vim/vimrc
+		if scripts/install.sh --conf vim >out 2>&1; then fail "Ignored vim-plug errors"; fi
+		grep -q '^  - vim (plugins): Error: ale: download failed' out || fail "Missing vim-plug failure"
+		: >configs/vi/vim/vimrc
+		if scripts/install.sh --conf vim >out 2>&1; then fail "Ignored missing vim-plug"; fi
+		grep -q 'Error: vim-plug did not load' out || fail "Missing vim-plug diagnostic"
+	fi
 )
 
 check_chatgpt_links() (

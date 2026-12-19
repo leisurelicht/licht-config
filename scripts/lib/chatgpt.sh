@@ -1,5 +1,17 @@
 #!/usr/bin/env bash
 
+# A standalone desktop app satisfies installation, never Homebrew removal.
+chatgpt_app_path() {
+	local app
+	for app in "${LICHT_APPLICATIONS_DIR:-/Applications}/ChatGPT.app" "$HOME/Applications/ChatGPT.app"; do
+		if [[ -f $app/Contents/Info.plist && -x $app/Contents/MacOS/ChatGPT ]]; then
+			printf '%s\n' "$app"
+			return 0
+		fi
+	done
+	return 1
+}
+
 # Keep both command aliases on one source. Link only personal skills, never
 # the parent directories shared with Codex, plugins or other skill managers.
 for_each_chatgpt_link() {

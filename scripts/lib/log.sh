@@ -1,47 +1,16 @@
 #!/bin/bash
 
-is_tty() {
-	[[ -t 1 ]]
-}
-
 init_log_style() {
 	LOG_THEME=${LOG_THEME:-fancy}
-	if [[ "${LOG_THEME}" != "fancy" && "${LOG_THEME}" != "minimal" ]]; then
-		LOG_THEME="fancy"
-	fi
-
-	LOG_COLOR=0
-	if is_tty && [[ -z "${NO_COLOR:-}" && "${TERM:-}" != "dumb" ]]; then
-		LOG_COLOR=1
-	fi
-
-	if [[ ${LOG_COLOR} -eq 1 ]]; then
-		LOG_RESET=$'\033[0m'
-		LOG_BOLD=$'\033[1m'
-		LOG_DIM=$'\033[2m'
-		LOG_RED=$'\033[31m'
-		LOG_YELLOW=$'\033[33m'
-		LOG_BLUE=$'\033[34m'
-		LOG_GREEN=$'\033[32m'
-		LOG_MAGENTA=$'\033[35m'
-	else
-		LOG_RESET=""
-		LOG_BOLD=""
-		LOG_DIM=""
-		LOG_RED=""
-		LOG_YELLOW=""
-		LOG_BLUE=""
-		LOG_GREEN=""
-		LOG_MAGENTA=""
-	fi
-}
-
-_log_time() {
-	if [[ "${LOG_SHOW_TIME:-1}" == "1" && "${LOG_THEME}" == "fancy" ]]; then
-		date '+%H:%M:%S'
-	else
-		printf ''
-	fi
+	if [[ $LOG_THEME != minimal ]]; then LOG_THEME=fancy; fi
+	LOG_RESET=$'\033[0m'
+	LOG_DIM=$'\033[38;5;246m'
+	LOG_RULE=$'\033[38;5;239m'
+	LOG_RED=$'\033[1;38;5;203m'
+	LOG_YELLOW=$'\033[1;38;5;221m'
+	LOG_BLUE=$'\033[1;38;5;117m'
+	LOG_GREEN=$'\033[1;38;5;84m'
+	LOG_TITLE=$'\033[1;38;5;80m'
 }
 
 _center_text() {
@@ -62,55 +31,59 @@ _center_text() {
 }
 
 _log_line() {
-	local level=$1
-	local color=$2
-	local stream=${3:-1}
+	local level=$1 color=$2 stream=$3
 	shift 3
-	local ts
-	local level_cell
-	ts=$(_log_time)
-	level_cell=$(_center_text "${level}" 7)
-
-	if [[ "${LOG_THEME}" == "minimal" ]]; then
-		if [[ ${stream} -eq 2 ]]; then
-			printf '%s[%s]%s %s\n' "${color}" "${level_cell}" "${LOG_RESET}" "$*" >&2
-		else
-			printf '%s[%s]%s %s\n' "${color}" "${level_cell}" "${LOG_RESET}" "$*"
-		fi
+	local ts="" prefix="" cell message="$*" indent
+	local dim="" rule="" reset=""
+	if [[ -t $stream && ${TERM:-} != dumb && -z ${NO_COLOR:-} ]]; then
+		dim=$LOG_DIM rule=$LOG_RULE reset=$LOG_RESET
 	else
-		if [[ ${stream} -eq 2 ]]; then
-			printf '%s[%s]%s %s[%s]%s %s\n' \
-				"${LOG_DIM}" "${ts}" "${LOG_RESET}" \
-				"${color}" "${level_cell}" "${LOG_RESET}" "$*" >&2
-		else
-			printf '%s[%s]%s %s[%s]%s %s\n' \
-				"${LOG_DIM}" "${ts}" "${LOG_RESET}" \
-				"${color}" "${level_cell}" "${LOG_RESET}" "$*"
-		fi
+		color=""
+	fi
+	if [[ $LOG_THEME == fancy && ${LOG_SHOW_TIME:-1} == 1 ]]; then
+		ts=$(date '+%H:%M:%S')
+	fi
+
+	if [[ $LOG_THEME == fancy && -t $stream && ${TERM:-} != dumb ]]; then
+		# Keep the message column fixed for every level, including DRYRUN.
+		if [[ -n $ts ]]; then prefix="$dim$ts$reset  "; fi
+		printf -v indent '%*s' "$((10 + ${#ts} + (${#ts} > 0 ? 2 : 0)))" ''
+		message=${message//$'\n'/$'\n'$indent}
+		printf '%s%s%-6s%s  %s│%s %s\n' "$prefix" "$color" "$level" "$reset" "$rule" "$reset" "$message" >&"$stream"
+	else
+		# Preserve the bracketed format for scripts that consume redirected logs.
+		if [[ -n $ts ]]; then prefix="[$ts] "; fi
+		cell=$(_center_text "$level" 7)
+		printf '%s%s[%s]%s %s\n' "$prefix" "$color" "$cell" "$reset" "$message" >&"$stream"
 	fi
 }
 
 log_rule() {
-	local width=${1:-76}
 	local line
-	line=$(printf '%*s' "${width}" '' | tr ' ' '-')
-	printf '%s%s%s\n' "${LOG_DIM}" "${line}" "${LOG_RESET}"
+	printf -v line '%*s' "${1:-76}" ''
+	printf '%s\n' "${line// /-}"
 }
 
 log_section() {
-	if [[ "${LOG_THEME}" == "minimal" ]]; then
+	if [[ $LOG_THEME == minimal ]]; then
 		printf '\n'
-		_log_line "SECTION" "${LOG_MAGENTA}${LOG_BOLD}" 1 "$*"
+		_log_line SECTION "$LOG_TITLE" 1 "$*"
+	elif [[ -t 1 && ${TERM:-} != dumb ]]; then
+		if [[ -n ${NO_COLOR:-} ]]; then
+			printf '\n── %s\n' "$*"
+		else
+			printf '\n%s── %s%s\n' "$LOG_TITLE" "$*" "$LOG_RESET"
+		fi
 	else
 		printf '\n'
 		log_rule
-		_log_line "SECTION" "${LOG_MAGENTA}${LOG_BOLD}" 1 "$*"
+		_log_line SECTION "$LOG_TITLE" 1 "$*"
 		log_rule
 	fi
 }
 
 log_info() {
-	_log_line "INFO" "${LOG_BLUE}" 1 "$*"
+	_log_line "INFO" "$LOG_DIM" 1 "$*"
 }
 
 log_step() {

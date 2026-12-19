@@ -44,13 +44,15 @@ if [[ ! -t 0 || ! -t 1 ]]; then
 fi
 
 C_RESET='\033[0m'
-C_BG='\033[48;5;234m'
-C_TITLE='\033[38;5;81m'
-C_ACCENT='\033[38;5;159m'
-C_WARN='\033[38;5;214m'
-C_ERROR='\033[38;5;203m'
-C_DIM='\033[38;5;244m'
-C_OK='\033[38;5;120m'
+C_RULE='\033[38;5;239m'
+C_FOCUS=$'\033[1;38;5;159;48;5;23m'
+C_KEY='\033[1;38;5;117m'
+C_TITLE='\033[1;38;5;80m'
+C_ACCENT='\033[38;5;80m'
+C_WARN='\033[1;38;5;221m'
+C_ERROR='\033[1;38;5;203m'
+C_DIM='\033[38;5;246m'
+C_OK='\033[38;5;84m'
 
 STEP=1
 ACTION=""
@@ -78,6 +80,14 @@ MENU_RESULT=0
 MENU_BACK=0
 MENU_QUIT=0
 OS_DISPLAY=""
+ALT_SCREEN=0
+
+restore_screen() {
+	if ((ALT_SCREEN)); then
+		printf '\033[0m\033[?1049l'
+		ALT_SCREEN=0
+	fi
+}
 
 action_label() {
 	if [[ "${ACTION}" == "uninstall" ]]; then
@@ -110,7 +120,7 @@ read_key() {
 	trap 'RESIZED=1' WINCH
 }
 
-# The banner, borders and three-column grids share an 80-column canvas.
+# Keep the content stable as selections and their counters change.
 begin_frame() {
 	RESIZED=0
 	FRAME=""
@@ -122,7 +132,14 @@ begin_frame() {
 	if ((FRAME_ROWS <= 0)); then FRAME_ROWS=${LINES:-24}; fi
 	if ((FRAME_COLS <= 0)); then FRAME_COLS=${COLUMNS:-80}; fi
 	FRAME_WIDTH=80
+	HEADER_ROWS=0
+	FOOTER_ROWS=0
 	if ((FRAME_COLS < FRAME_WIDTH)); then FRAME_WIDTH=$FRAME_COLS; fi
+	BODY_WIDTH=$((FRAME_WIDTH - 4))
+	if ((BODY_WIDTH < 1)); then BODY_WIDTH=1; fi
+	GRID_COLS=3
+	if ((BODY_WIDTH < 76)); then GRID_COLS=2; fi
+	if ((BODY_WIDTH < 52)); then GRID_COLS=1; fi
 	printf -v FRAME_MARGIN '%*s' "$(((FRAME_COLS - FRAME_WIDTH) / 2))" ''
 }
 
@@ -132,49 +149,91 @@ frame_printf() {
 	FRAME+=$part
 }
 
-# Keep the banner and OS frame separate from the narrower menu body.
+# A page has its own centered content column inside the shared navigation.
 begin_content() {
 	FRAME_PREFIX=$FRAME
 	FRAME=""
+	printf -v BODY_INDENT '%*s' "$(((FRAME_WIDTH - BODY_WIDTH - 4) / 2))" ''
+	CONTENT_MARGIN="$FRAME_MARGIN$BODY_INDENT"
 }
 
 center_content() {
-	local line width=0 pad indent body=$FRAME
-	# Ignore SGR codes and unused padding in the last grid column. The
-	# two-column gutter is common to the title, rows and selection arrow.
-	while IFS= read -r line; do
-		if ((${#line} > width)); then width=${#line}; fi
-	done < <(printf '%s' "$body" | LC_ALL=C sed $'s/\033\\[[0-9;]*m//g;s/ *$//')
-	pad=$(((FRAME_COLS - width - 2) / 2 - ${#FRAME_MARGIN}))
+	local line body=$FRAME
 	FRAME=$FRAME_PREFIX
-	CONTENT_MARGIN=$FRAME_MARGIN
-	if ((pad <= 0)); then
-		FRAME+=$body
-		return
-	fi
-	printf -v indent '%*s' "$pad" ''
-	CONTENT_MARGIN+=$indent
 	while IFS= read -r line; do
-		FRAME+="$indent$line"$'\n'
+		FRAME+="$BODY_INDENT$line"$'\n'
 	done <<< "${body%$'\n'}"
 }
 
-print_centered_help() {
-	local text=$1 pad
-	pad=$(((FRAME_WIDTH - ${#text}) / 2))
-	if ((pad < 0)); then pad=0; fi
-	frame_printf "%*s%b%s%b\n" "$pad" "" "$C_ACCENT" "$text" "$C_RESET"
+mark_header() {
+	local header=$FRAME_PREFIX$FRAME
+	header=${header//[!$'\n']/}
+	HEADER_ROWS=${#header}
 }
 
-# Position the block once, preserving indentation and ANSI colors within it.
+# Split long shortcut strips between actions, never inside a key label.
+print_centered_help() {
+	local text=$1 pad key left="" limit=$FRAME_WIDTH
+	if ((${#text} > FRAME_WIDTH && ${#text} < 2 * FRAME_WIDTH)); then
+		limit=$((${#text} / 2 + 7))
+		if ((limit > FRAME_WIDTH)); then limit=$FRAME_WIDTH; fi
+	fi
+	while ((${#text} > limit)) && [[ $text == *"  ["* ]]; do
+		left="  [${text##*  \[}$left"
+		text=${text%  \[*}
+		text=${text% }
+	done
+	pad=$(((FRAME_WIDTH - ${#text}) / 2))
+	if ((pad < 0)); then pad=0; fi
+	frame_printf "%*s%b" "$pad" "" "$C_DIM"
+	while [[ $text == *'['*']'* ]]; do
+		frame_printf "%s" "${text%%\[*}"
+		text=${text#*\[}
+		key=${text%%\]*}
+		frame_printf "%b[%s]%b%b" "$C_KEY" "$key" "$C_RESET" "$C_DIM"
+		text=${text#*\]}
+	done
+	frame_printf "%s%b\n" "$text" "$C_RESET"
+	FOOTER_ROWS=$((FOOTER_ROWS + 1))
+	if [[ -n $left ]]; then print_centered_help "${left#  }"; fi
+}
+
+# On small screens, scroll the list around the focused row and pin the
+# heading and shortcuts. Never let the last newline scroll the screen.
 show_frame() {
-	local top reserve=${1:-0} line block="" height=0
+	local top reserve=${1:-0} line block="" height=0 focus=0 i
+	local lines=() first=$HEADER_ROWS end count
 	while IFS= read -r line; do
-		block+="$FRAME_MARGIN$line"$'\n'
+		if [[ $line == *"$C_FOCUS"* ]]; then focus=$height; fi
+		lines+=("$line")
 		height=$((height + 1))
 	done <<< "${FRAME%$'\n'}"
+	end=$((height - FOOTER_ROWS))
+	count=$((FRAME_ROWS - HEADER_ROWS - FOOTER_ROWS))
+	if ((height > FRAME_ROWS && count > 0 && STEP == 3)); then
+		first=$((focus - count / 2))
+		if ((first < HEADER_ROWS)); then first=$HEADER_ROWS; fi
+		if ((first > end - count)); then first=$((end - count)); fi
+		if ((first > HEADER_ROWS)); then
+			printf -v line ' %b↑%b' "$C_KEY" "$C_RESET"
+			lines[first]="$line${lines[first]#  }"
+		fi
+		if ((first + count < end)); then
+			local last=$((first + count - 1))
+			printf -v line ' %b↓%b' "$C_KEY" "$C_RESET"
+			lines[last]="$line${lines[last]#  }"
+		fi
+		height=$FRAME_ROWS
+	else
+		count=$height
+	fi
+	for i in "${!lines[@]}"; do
+		if ((i >= HEADER_ROWS && i < end && (i < first || i >= first + count))); then continue; fi
+		block+="$FRAME_MARGIN${lines[i]}"$'\n'
+	done
 	top=$(((FRAME_ROWS - height - reserve) / 2))
 	if ((top < 0)); then top=0; fi
+	if ((height >= FRAME_ROWS && !reserve)); then block=${block%$'\n'}; fi
 	printf '\033[2J\033[%d;1H%s' "$((top + 1))" "$block"
 }
 
@@ -203,45 +262,48 @@ detect_os_display() {
 }
 
 print_banner() {
-	if ((FRAME_ROWS < 30 || FRAME_WIDTH < 80)); then return 0; fi
-	local banner
-	IFS= read -r -d '' banner <<'BANNER' || true
-
-  ██╗     ██╗ ██████╗██╗  ██╗████████╗      ██████╗ ██████╗ ███╗   ██╗███████╗
-  ██║     ██║██╔════╝██║  ██║╚══██╔══╝     ██╔════╝██╔═══██╗████╗  ██║██╔════╝
-  ██║     ██║██║     ███████║   ██║        ██║     ██║   ██║██╔██╗ ██║█████╗
-  ██║     ██║██║     ██╔══██║   ██║        ██║     ██║   ██║██║╚██╗██║██╔══╝
-  ███████╗██║╚██████╗██║  ██║   ██║        ╚██████╗╚██████╔╝██║ ╚████║██║
-  ╚══════╝╚═╝ ╚═════╝╚═╝  ╚═╝   ╚═╝         ╚═════╝ ╚═════╝ ╚═╝  ╚═══╝╚═╝
+	local line i=0 colors=(159 122 80 74 69)
+	if ((STEP == 1 && FRAME_ROWS >= 22 && FRAME_WIDTH >= 58)); then
+		while IFS= read -r line; do
+			frame_printf "%*s\033[38;5;%dm%s%b\n" "$(((FRAME_WIDTH - 53) / 2))" "" "${colors[i]}" "$line" "$C_RESET"
+			i=$((i + 1))
+		done <<'BANNER'
+█     ███  ████ █   █ █████    ████  ███  █   █ █████
+█      █  █     █   █   █     █     █   █ ██  █ █
+█      █  █     █████   █     █     █   █ █ █ █ ████
+█      █  █     █   █   █     █     █   █ █  ██ █
+█████ ███  ████ █   █   █      ████  ███  █   █ █
 BANNER
-	frame_printf "%b%s%b\n" "$C_BG" "$banner" "$C_RESET"
+		frame_printf "\n%*s%b%s%b\n\n" "$(((FRAME_WIDTH - ${#OS_DISPLAY}) / 2))" "" "$C_DIM" "$OS_DISPLAY" "$C_RESET"
+	elif ((FRAME_ROWS >= 18 && FRAME_WIDTH >= 54)); then
+		frame_printf "  %b◆ LICHT CONF%b%*s%b%s%b\n\n" "$C_TITLE" "$C_RESET" "$((FRAME_WIDTH - 16 - ${#OS_DISPLAY}))" "" "$C_DIM" "$OS_DISPLAY" "$C_RESET"
+	fi
 }
 
 print_workflow() {
-	local current_step=$1
-	local labels=("Action" "Scope" "Components" "Preview" "Confirm" "Run")
-	local i bullet color
-
-	frame_printf "%*sWorkflow\n" "$MENU_INDENT" ""
-	for ((i = 1; i <= 6; i++)); do
-		bullet="○"
-		color="${C_DIM}"
-		if [[ ${i} -lt ${current_step} ]]; then
-			bullet="●"
-			color="${C_OK}"
-		elif [[ ${i} -eq ${current_step} ]]; then
-			bullet="●"
-			color="${C_ACCENT}"
+	local current=$1 i color marker
+	local labels=(Action Scope Components Preview Confirm Run)
+	frame_printf "%*s" "$(((FRAME_WIDTH - 72) / 2))" ""
+	for ((i=1; i<=6; i++)); do
+		if ((i > 1)); then frame_printf "%b──%b" "$C_RULE" "$C_RESET"; fi
+		marker=$i
+		color=$C_DIM
+		if ((i < current)); then
+			marker="✓"
+			color=$C_OK
+		elif ((i == current)); then
+			color=$C_TITLE
 		fi
-		frame_printf "%*s%b%s%b %d. %s\n" "$MENU_INDENT" "" "${color}" "${bullet}" "${C_RESET}" "${i}" "${labels[$((i - 1))]}"
+		frame_printf "%b %s %s %b" "$color" "$marker" "${labels[i-1]}" "$C_RESET"
 	done
-	frame_printf "\n"
+	frame_printf "\n\n"
 }
 
 render_progress() {
 	local done=$1
 	local total=$2
 	local width=34
+	if ((FRAME_WIDTH < 52)); then width=18; fi
 	local filled=0
 	local empty=0
 	local percent=0
@@ -252,70 +314,63 @@ render_progress() {
 		percent=$((done * 100 / total))
 	fi
 	empty=$((width - filled))
-	bar_filled=$(printf '%*s' "${filled}" '' | tr ' ' '█')
-	bar_empty=$(printf '%*s' "${empty}" '' | tr ' ' '░')
-	frame_printf "  %b[%s%s]%b %3d%% (%d/%d)\n" "${C_ACCENT}" "${bar_filled}" "${bar_empty}" "${C_RESET}" "${percent}" "${done}" "${total}"
+	printf -v bar_filled '%*s' "$filled" ''
+	printf -v bar_empty '%*s' "$empty" ''
+	frame_printf "  %b%s%b%s%b  %b%3d%%%b  (%d/%d)\n" "$C_OK" "${bar_filled// /━}" "$C_RULE" "${bar_empty// /─}" "$C_RESET" "$C_KEY" "$percent" "$C_RESET" "$done" "$total"
 }
 
 print_frame_header() {
-	local title=$1
-	local subtitle=$2
-	local current_step=$3
-	local mode_color="${C_ACCENT}"
-	local os_line_plain
-	local content_width=78
-	local pad=0
-
-	if [[ "${ACTION}" == "uninstall" ]]; then
-		mode_color="${C_WARN}"
+	local title=${1% */6} subtitle=$2 current=$3 color=$C_TITLE
+	local width=54 step="" rule compact=0
+	case $subtitle in
+	Apps) width=76; if ((FRAME_ROWS < 28)); then compact=1; fi ;;
+	Environment) width=62 ;;
+	Preview) width=68; if ((FRAME_ROWS < 26)); then compact=1; fi ;;
+	Confirm) width=54 ;;
+	Running|Finished) width=76 ;;
+	esac
+	if ((BODY_WIDTH > width)); then BODY_WIDTH=$width; fi
+	if [[ $ACTION == uninstall && $current != 1 ]]; then color=$C_WARN; fi
+	if ((FRAME_WIDTH >= 72 && FRAME_ROWS >= 18 && !compact)); then
+		print_workflow "$current"
+	elif ((BODY_WIDTH >= 36)); then
+		printf -v step '  %02d / 06' "$current"
 	fi
-	os_line_plain="OS: ${OS_DISPLAY}"
-	if [[ ${#os_line_plain} -lt ${content_width} ]]; then
-		pad=$(((content_width - ${#os_line_plain}) / 2))
+	begin_content
+	frame_printf "  %b%s%b  %b/%b  %b%s%b" "$color" "$title" "$C_RESET" "$C_RULE" "$C_RESET" "$C_KEY" "$subtitle" "$C_RESET"
+	width=$((BODY_WIDTH - ${#title} - ${#subtitle} - 7 - ${#step}))
+	if ((width > 0)); then
+		printf -v rule '%*s' "$width" ""
+		frame_printf "  %b%s%b%s%b" "$C_RULE" "${rule// /─}" "$C_DIM" "$step" "$C_RESET"
 	fi
-
-	frame_printf "%b╭──────────────────────────────────────────────────────────────────────────────╮%b\n" "${C_DIM}" "${C_RESET}"
-	frame_printf "%b│%*s%-*s│%b\n" "${C_DIM}" "${pad}" "" "$((content_width - pad))" "${os_line_plain}" "${C_RESET}"
-	frame_printf "%b├──────────────────────────────────────────────────────────────────────────────┤%b\n" "${C_DIM}" "${C_RESET}"
-	# Center the block using plain labels so color escapes do not affect its width.
-	local width=$((${#title} + 3 + ${#subtitle})) option
-	shift 3
-	for option in "$@"; do
-		if ((${#option} + 2 > width)); then width=$((${#option} + 2)); fi
-	done
-	MENU_INDENT=$(((FRAME_WIDTH - width) / 2))
-	if ((current_step >= 3)); then
-		begin_content
-		MENU_INDENT=2
-	elif ((MENU_INDENT < 0)); then
-		MENU_INDENT=0
-	fi
-	frame_printf "%*s%b%s%b · %s\n\n" "$MENU_INDENT" "" "${mode_color}" "${title}" "${C_RESET}" "${subtitle}"
-	if ((FRAME_ROWS >= 20)) && [[ $subtitle != "Select Apps" || $FRAME_ROWS -ge 35 ]]; then
-		print_workflow "${current_step}"
-	fi
+	frame_printf "\n"
+	if ((!compact && FRAME_ROWS >= 14)); then frame_printf "\n"; fi
 }
 
 print_frame_footer() {
-	local help=$1
-	local content_width=76
-	local pad=0
-	if [[ ${#help} -lt ${content_width} ]]; then
-		pad=$(((content_width - ${#help}) / 2))
-	fi
-	frame_printf "\n  %*s%b%s%b\n" "${pad}" "" "${C_DIM}" "${help}" "${C_RESET}"
-	frame_printf "%b╰──────────────────────────────────────────────────────────────────────────────╯%b\n" "${C_DIM}" "${C_RESET}"
+	local rule
+	printf -v rule '%*s' "$((FRAME_WIDTH - 4))" ""
+	frame_printf "  %b%s%b\n" "$C_RULE" "${rule// /─}" "$C_RESET"
+	FOOTER_ROWS=1
+	print_centered_help "$1"
 }
 
 print_choices() {
-	local selected=$1 option i=0
+	local selected=$1 option i=0 hint style pointer
+	local hints=()
+	case $STEP in
+	1) hints=("Set up apps and configurations" "Remove selected items" "Close the launcher") ;;
+	2) hints=("Apps and environment" "Choose software packages" "Choose configuration files") ;;
+	5) hints=("Run ${#COMMANDS[@]} commands" "Review your selections" "Exit without changes")
+		if ((${#COMMANDS[@]} == 1)); then hints[0]="Run 1 command"; fi ;;
+	esac
 	shift
 	for option in "$@"; do
-		if ((i == selected)); then
-			frame_printf "%*s%b>%b %b%s%b\n" "$MENU_INDENT" "" "$C_ACCENT" "$C_RESET" "$C_TITLE" "$option" "$C_RESET"
-		else
-			frame_printf "%*s  %s\n" "$MENU_INDENT" "" "$option"
-		fi
+		hint=${hints[i]:-}
+		if ((BODY_WIDTH < 52)); then hint=""; fi
+		style="" pointer=" "
+		if ((i == selected)); then style=$C_FOCUS pointer="›"; fi
+		frame_printf "  %b%s %-18s%b  %b%s%b\n" "$style" "$pointer" "$option" "$C_RESET" "$C_DIM" "$hint" "$C_RESET"
 		i=$((i + 1))
 	done
 }
@@ -335,10 +390,16 @@ menu_single() {
 	while true; do
 		begin_frame
 		print_banner
-		print_frame_header "${title}" "${subtitle}" "${step_no}" "${options[@]}"
+		print_frame_header "$title" "$subtitle" "$step_no"
 
 		print_choices "$idx" "${options[@]}"
-		print_frame_footer "[←/→] Move  [↑/↓] Navigate  [Enter] Confirm  [Q] Quit"
+		center_content
+		frame_printf "\n"
+		if ((step_no == 1)); then
+			print_frame_footer "[↑/↓] Move  [Enter] Select  [Q] Quit"
+		else
+			print_frame_footer "[←] Back  [↑/↓] Move  [Enter] Select  [Q] Quit"
+		fi
 		show_frame
 		read_key || continue
 		case "${key}" in
@@ -423,24 +484,50 @@ collect_packages() {
 	fi
 }
 
+# Center each legend line by its visible labels, ignoring color codes.
+print_status_legend() {
+	local line="" width=0
+	while (($#)); do
+		if ((width && width + 3 + ${#2} > BODY_WIDTH)); then
+			frame_printf "%*s%b\n" "$(((FRAME_COLS - width) / 2 - ${#CONTENT_MARGIN}))" "" "$line"
+			line="" width=0
+		fi
+		if ((width)); then line+="   "; width=$((width + 3)); fi
+		line+="$1$2$C_RESET"
+		width=$((width + ${#2}))
+		shift 2
+	done
+	frame_printf "%*s%b\n" "$(((FRAME_COLS - width) / 2 - ${#CONTENT_MARGIN}))" "" "$line"
+}
+
 print_package_legend() {
 	if [[ $ACTION == install ]]; then
-		frame_printf "  %b● Installed%b    ○ Missing    %b? Unknown%b\n" "$C_OK" "$C_RESET" "$C_WARN" "$C_RESET"
+		print_status_legend "$C_OK" "● Installed" "$C_DIM" "○ Missing" "$C_WARN" "? Unknown"
 	elif [[ $installed_formula == '?' || $installed_cask == '?' ]]; then
-		frame_printf "  %bHomebrew lookup incomplete. Only confirmed installs are shown.%b\n" "$C_WARN" "$C_RESET"
+		print_status_legend "$C_WARN" "Only confirmed installs are shown."
 	else
-		frame_printf "  %b● Installed%b    Only checked packages will be removed.\n" "$C_OK" "$C_RESET"
+		print_status_legend "$C_OK" "● Installed" "$C_DIM" "Remove checked items"
 	fi
+}
+
+# Section lines end at the same edge regardless of label length.
+section_heading() {
+	local label=$1 inset=${2:-0} width rule
+	width=$((BODY_WIDTH - inset - ${#label} - 4))
+	if ((width < 0)); then width=0; fi
+	printf -v rule '%*s' "$width" ""
+	printf "%*s%b── %s %b%s%b\n" "$((2 + inset))" "" "$C_ACCENT" "$label" "$C_RULE" "${rule// /─}" "$C_RESET"
 }
 
 print_package_grid() {
 	local module=$1
-	local i id name mark color mode col=0 box field_width
+	local i id name mark color mode col=0 box field_width style
+	local cell=$(((BODY_WIDTH - 4) / GRID_COLS))
 	if ((module == 0)); then
-		frame_printf "        %b[b]%b" "$C_TITLE" "$C_RESET"
+		frame_printf "      %b[B]%b" "$C_KEY" "$C_RESET"
 		for mode in all formula cask; do
 			if [[ $mode == "$BASE_MODE" ]]; then
-				frame_printf "  %b[%s]%b" "$C_ACCENT" "$mode" "$C_RESET"
+				frame_printf "  %b[%s]%b" "$C_TITLE" "$mode" "$C_RESET"
 			else
 				frame_printf "  %b%s%b" "$C_DIM" "$mode" "$C_RESET"
 			fi
@@ -448,7 +535,7 @@ print_package_grid() {
 		frame_printf '\n'
 	fi
 	if ((${#grid_ids[@]} == 0)); then
-		frame_printf "        No packages to show.\n"
+		frame_printf "      %bNo packages to show.%b\n" "$C_DIM" "$C_RESET"
 		return
 	fi
 	for i in "${!grid_ids[@]}"; do
@@ -456,9 +543,9 @@ print_package_grid() {
 			if ((col)); then frame_printf '\n'; fi
 			col=0
 			if ((i < formula_count)); then
-				frame_printf "        %b── Formula ─────────────────────────────────────────────────────────%b\n" "$C_TITLE" "$C_RESET"
+				frame_printf "%s\n" "$(section_heading Formula 4)"
 			else
-				frame_printf "        %b── Cask ────────────────────────────────────────────────────────────%b\n" "$C_TITLE" "$C_RESET"
+				frame_printf "%s\n" "$(section_heading Cask 4)"
 			fi
 		fi
 		id=${grid_ids[i]}
@@ -466,17 +553,17 @@ print_package_grid() {
 		if [[ $module != 0 && $name == rtk ]]; then name+=" (shared)"; fi
 		mark=${grid_marks[id]}
 		color=${grid_colors[id]}
-		if ((col == 0)); then frame_printf '        '; fi
-		box='[✓]'
-		if [[ ${PACKAGE_DISABLED[id]:-0} == 1 ]]; then box='[ ]'; fi
-		field_width=17
-		if ((col == 2)); then field_width=0; fi
+		if ((col == 0)); then frame_printf '      '; fi
+		box='[✓]' style=$C_ACCENT
+		if [[ ${PACKAGE_DISABLED[id]:-0} == 1 ]]; then box='[ ]' style=$C_DIM; fi
+		field_width=$((cell - 6))
+		if ((col == GRID_COLS - 1)); then field_width=0; fi
 		if ((idx == module && cursor == i)); then
-			frame_printf '\033[7m%s %s %-*s%b' "$box" "$mark" "$field_width" "$name" "$C_RESET"
+			frame_printf "%b%s %s %-*s%b" "$C_FOCUS" "$box" "$mark" "$field_width" "$name" "$C_RESET"
 		else
-			frame_printf "%b%s%b %b%s%b %-*s" "$C_ACCENT" "$box" "$C_RESET" "$color" "$mark" "$C_RESET" "$field_width" "$name"
+			frame_printf "%b%s%b %b%s%b %-*s" "$style" "$box" "$C_RESET" "$color" "$mark" "$C_RESET" "$field_width" "$name"
 		fi
-		col=$(((col + 1) % 3))
+		col=$(((col + 1) % GRID_COLS))
 		if ((col == 0)); then frame_printf '\n'; fi
 	done
 	if ((col)); then frame_printf '\n'; fi
@@ -485,18 +572,18 @@ print_package_grid() {
 edit_package_key() {
 	local key=$1 id=${edit_ids[cursor]} total=${#edit_ids[@]} disable=0
 	# Account for the empty cells at the end of the Formula grid.
-	local gap=$(((3 - edit_formula_count % 3) % 3)) cell=$cursor
+	local gap=$(((GRID_COLS - edit_formula_count % GRID_COLS) % GRID_COLS)) cell=$cursor
 	if ((cursor >= edit_formula_count)); then cell=$((cell + gap)); fi
 	case "$key" in
 	$'\x1b[D'|h) cursor=$(((cursor + total - 1) % total)) ;;
 	$'\x1b[C'|l) cursor=$(((cursor + 1) % total)) ;;
 	$'\x1b[A'|k|$'\x1b[B'|j)
 		if [[ $key == k || $key == $'\x1b[A' ]]; then
-			((cell >= 3)) || return 0
-			cell=$((cell - 3))
+			((cell >= GRID_COLS)) || return 0
+			cell=$((cell - GRID_COLS))
 		else
-			(((cell / 3 + 1) * 3 < total + gap)) || return 0
-			cell=$((cell + 3))
+			(((cell / GRID_COLS + 1) * GRID_COLS < total + gap)) || return 0
+			cell=$((cell + GRID_COLS))
 		fi
 		cursor=$cell
 		if ((cell >= edit_formula_count + gap)); then
@@ -516,13 +603,8 @@ edit_package_key() {
 }
 
 print_component_header() {
-	if ((FRAME_ROWS >= 44)); then print_banner; fi
-	if ((FRAME_ROWS >= 28)); then
-		print_frame_header "$(action_label) 3/6" "Select $1" 3
-	else
-		begin_content
-		frame_printf "  %b%-55s%b03 / 06\n" "$C_TITLE" "$(action_label)  /  $1" "$C_RESET"
-	fi
+	if [[ $1 == Environment ]] || ((FRAME_ROWS >= 31)); then print_banner; fi
+	print_frame_header "$(action_label)" "$1" 3
 }
 
 menu_apps_multi() {
@@ -532,14 +614,21 @@ menu_apps_multi() {
 	source "${script_dir}/apps/claude_lists.sh" || exit 1
 	# shellcheck source=apps/chatgpt_lists.sh
 	source "${script_dir}/apps/chatgpt_lists.sh" || exit 1
+	# shellcheck source=scripts/lib/chatgpt.sh
+	source "$script_dir/scripts/lib/chatgpt.sh" || exit 1
 	local idx=0 cursor=-1 help package_mark package_color
 	# Keep this snapshot for Preview without another Homebrew query.
 	installed_formula=$(brew list --formula -1 2>/dev/null) || installed_formula='?'
 	installed_cask=$(brew list --cask -1 2>/dev/null) || installed_cask='?'
+	# Keep the uninstall inventory strictly limited to Homebrew records.
+	if [[ $ACTION == install && $installed_cask != '?' ]] && chatgpt_app_path >/dev/null; then
+		installed_cask+=$'\nchatgpt'
+	fi
 	local options=("${APP_LABELS[@]}")
+	local short=("CLI tools and apps" "Claude Code and shell" "ChatGPT and Codex CLI")
 	local descriptions=("Common CLI tools and applications" "Claude Code and shell integrations" "ChatGPT desktop app and Codex CLI")
 	local grid_ids grid_names grid_marks grid_colors edit_ids edit_formula_count formula_count
-	local key i checked
+	local key i checked style pointer count desc
 
 	MENU_BACK=0
 	MENU_QUIT=0
@@ -548,39 +637,43 @@ menu_apps_multi() {
 		begin_frame
 		print_component_header Apps
 		print_package_legend
+		if ((FRAME_ROWS >= 23)); then frame_printf "\n"; fi
+		mark_header
 		for ((i = 0; i < ${#options[@]}; i++)); do
 			case $i in
 			0) collect_packages 0 0 "${BASE_BREW_ITEMS[@]}" ;;
 			1) collect_packages 1 "${#BASE_BREW_ITEMS[@]}" "${CLAUDE_BREW_ITEMS[@]}" ;;
 			2) collect_packages 2 "$((${#BASE_BREW_ITEMS[@]} + ${#CLAUDE_BREW_ITEMS[@]}))" "${CHATGPT_BREW_ITEMS[@]}" ;;
 			esac
-			checked="[ ]"
-			if [[ ${i} -eq 0 && ${APP_BASE} -eq 1 ]]; then checked="[x]"; fi
-			if [[ ${i} -eq 1 && ${APP_CLAUDE} -eq 1 ]]; then checked="[x]"; fi
-			if [[ ${i} -eq 2 && ${APP_CHATGPT} -eq 1 ]]; then checked="[x]"; fi
-			if [[ ${idx} -eq ${i} && $cursor == -1 ]]; then
-				frame_printf "  %b>%b %s %b%-12s%b " "$C_ACCENT" "$C_RESET" "$checked" "$C_TITLE" "${options[i]}" "$C_RESET"
-			else
-				frame_printf "    %s %-12s " "$checked" "${options[i]}"
+			checked="[ ]" style="" pointer=" "
+			if (( (i == 0 && APP_BASE) || (i == 1 && APP_CLAUDE) || (i == 2 && APP_CHATGPT) )); then
+				checked="[✓]" style=$C_TITLE
 			fi
-			if [[ $checked != "[x]" ]]; then
-				frame_printf '%s\n' "${descriptions[i]}"
+			if ((idx == i && cursor == -1)); then style=$C_FOCUS pointer="›"; fi
+			if ((i && FRAME_ROWS >= 32)); then frame_printf "\n"; fi
+			frame_printf "  %b%s %s %-10s%b" "$style" "$pointer" "$checked" "${options[i]}" "$C_RESET"
+			desc=${descriptions[i]}
+			if ((BODY_WIDTH < 68)); then desc=${short[i]}; fi
+			if ((BODY_WIDTH < 54)); then desc=""; fi
+			if [[ $checked == "[ ]" ]]; then
+				frame_printf ' %b%s%b\n' "$C_DIM" "$desc" "$C_RESET"
 				continue
 			fi
-			frame_printf "%-34s  %b%d/%d selected%b\n" "${descriptions[i]}" "$C_ACCENT" "${module_count[i]}" "${module_total[i]}" "$C_RESET"
+			count="${module_count[i]}/${module_total[i]} selected"
+			if ((BODY_WIDTH < 32)); then count=${count% selected}; fi
+			frame_printf " %b%-*s%b%b%s%b\n" "$C_DIM" "$((BODY_WIDTH - 17 - ${#count}))" "$desc" "$C_RESET" "$C_ACCENT" "$count" "$C_RESET"
 			print_package_grid "$i"
 		done
 
 		APP_SELECTED=$((APP_BASE * module_count[0] + APP_CLAUDE * module_count[1] + APP_CHATGPT * module_count[2]))
-		help="[←/→] Back/Next  [↑/↓] Move  [Space] Module  [P] Pick  [Enter] Next  [Q] Quit"
+		help="[←] Back  [↑/↓] Move  [Space] Module  [P] Pick  [Enter/→] Next  [Q] Quit"
 		if ((cursor >= 0)); then
 			help="[Arrows] Move   [Space] Toggle   [A] All/None   [Enter] Done   [Q] Quit"
 		elif [[ $SCOPE == apps ]] && ((!APP_SELECTED)); then
 			help="[P] Pick packages   [Space] Toggle app   [↑/↓] Move   [Q] Quit"
 		fi
-		if ((!APP_BASE || !APP_CLAUDE || !APP_CHATGPT)); then frame_printf '\n'; fi
 		center_content
-		print_centered_help "$help"
+		print_frame_footer "$help"
 		show_frame
 		read_key || continue
 		if ((cursor >= 0)) && [[ $key != q && $key != Q ]]; then
@@ -649,7 +742,7 @@ menu_apps_multi() {
 menu_environment_multi() {
 	local targets=(.zshrc .tmux.conf .vimrc .config/nvim .config/ghostty)
 	local visible=() marks=() colors=()
-	local idx=0 i row key target managed other total checked label desc help
+	local idx=0 i row key target managed other total checked label desc help style pointer
 	MENU_BACK=0
 	MENU_QUIT=0
 
@@ -689,37 +782,35 @@ menu_environment_multi() {
 		begin_frame
 		print_component_header Environment
 		if [[ $ACTION == install ]]; then
-			frame_printf "  %b● Installed%b    ○ Missing    %b◐ Partial    ◇ Other config%b\n" "$C_OK" "$C_RESET" "$C_WARN" "$C_RESET"
+			print_status_legend "$C_OK" "● Installed" "$C_DIM" "○ Missing" "$C_WARN" "◐ Partial   ◇ Other config"
 		else
-			frame_printf "  %b● Installed%b    %b◐ Partial%b    Only managed links are listed.\n" "$C_OK" "$C_RESET" "$C_WARN" "$C_RESET"
+			print_status_legend "$C_OK" "● Installed" "$C_WARN" "◐ Partial"
 		fi
+		mark_header
 		ENV_SELECTED=0
 		for i in "${!ENV_PICKS[@]}"; do ENV_SELECTED=$((ENV_SELECTED + ENV_PICKS[i])); done
-		frame_printf "\n  %bConfigurations   %d/%d selected%b\n" "$C_ACCENT" "$ENV_SELECTED" "$total" "$C_RESET"
-		if ((!total)); then frame_printf "    No managed configurations found.\n"; fi
+		frame_printf "\n  %bConfigurations%b%*s%b%d/%d selected%b\n" "$C_TITLE" "$C_RESET" "$((BODY_WIDTH - 26))" "" "$C_ACCENT" "$ENV_SELECTED" "$total" "$C_RESET"
+		if ((!total)); then frame_printf "    %bNo managed configurations found.%b\n" "$C_DIM" "$C_RESET"; fi
 		for ((row = 0; row < total; row++)); do
 			i=${visible[row]}
-			checked="[ ]"
-			if ((ENV_PICKS[i])); then checked="[✓]"; fi
+			checked="[ ]" style=$C_DIM pointer=" "
+			if ((ENV_PICKS[i])); then checked="[✓]" style=$C_ACCENT; fi
+			if ((row == idx)); then style=$C_FOCUS pointer="›"; fi
 			label=${ENV_LABELS[i]}
 			desc="~/${targets[i]}"
-			if ((i == 0)); then desc+=" and ~/.p10k.zsh"; fi
-			if ((i == 4)); then desc+="  ·  Ghostty app on macOS"; fi
-			if ((row == idx)); then
-				frame_printf "  %b>%b " "$C_ACCENT" "$C_RESET"
-			else
-				frame_printf "    "
-			fi
-			frame_printf "%b%s%b %b%s%b %-12s %s\n" "$C_ACCENT" "$checked" "$C_RESET" "${colors[i]}" "${marks[i]}" "$C_RESET" "$label" "$desc"
+			if ((i == 0 && BODY_WIDTH >= 44)); then desc+=" and ~/.p10k.zsh"; fi
+			if ((i == 4 && BODY_WIDTH >= 62)); then desc+="  ·  Ghostty app on macOS"; fi
+			if ((BODY_WIDTH < 36)); then desc=""; fi
+			frame_printf "  %b%s %s%b %b%s%b %-10s %b %s%b\n" "$style" "$pointer" "$checked" "$C_RESET" "${colors[i]}" "${marks[i]}" "$C_RESET" "$label" "$C_DIM" "$desc" "$C_RESET"
 		done
 		help="[←] Back  [↑/↓] Move  [Space] Toggle  [Enter/→] Next  [Q] Quit"
 		if ((!ENV_SELECTED && !APP_SELECTED)); then
-			help="[←] Back  [↑/↓] Move  [Space] Select a configuration  [Q] Quit"
+			help="[←] Back  [↑/↓] Move  [Space] Toggle  [Q] Quit"
 			if ((!total)); then help="[←] Back  [Q] Quit"; fi
 		fi
 		center_content
-		frame_printf "\n"
-		print_centered_help "$help"
+		if ((FRAME_ROWS >= 20)); then frame_printf "\n"; fi
+		print_frame_footer "$help"
 		show_frame
 		read_key || continue
 		case "$key" in
@@ -764,6 +855,15 @@ build_commands() {
 	fi
 }
 
+preview_cell() {
+	local symbol=$1 color=$2 name=$3 field_width
+	field_width=$(((BODY_WIDTH - 2) / GRID_COLS - 2))
+	if ((col == GRID_COLS - 1)); then field_width=0; fi
+	printf "    %b%s%b %-*s" "$color" "$symbol" "$C_RESET" "$field_width" "$name"
+	col=$(((col + 1) % GRID_COLS))
+	if ((col == 0)); then printf '\n'; fi
+}
+
 print_preview_packages() {
 	local enabled=("$APP_BASE" "$APP_CLAUDE" "$APP_CHATGPT")
 	local module item name kind symbol color package_mark package_color col
@@ -781,17 +881,25 @@ print_preview_packages() {
 		done
 	done
 	((total)) || return 0
-	if ((total > 18)); then spacing=""; fi
+	if ((FRAME_ROWS < 32)); then spacing=""; fi
 	printf "  %bPackages selected  %d%b" "$C_ACCENT" "$total" "$C_RESET"
-	if ((shared)); then printf "    Shared RTK counted once"; fi
+	if ((shared)); then
+		if ((BODY_WIDTH < 49)); then printf '\n  '; else printf '    '; fi
+		printf "%bShared RTK counted once%b" "$C_DIM" "$C_RESET"
+	fi
 	printf '\n'
 	if [[ $ACTION == install ]]; then
-		printf "  %b+ Install%b    %b✓ Already installed%b    %b? Unknown%b\n" "$C_OK" "$C_RESET" "$C_DIM" "$C_RESET" "$C_WARN" "$C_RESET"
+		if ((BODY_WIDTH < 46)); then
+			printf "  %b+ Add%b  %b✓ Installed%b  %b? Unknown%b\n" "$C_OK" "$C_RESET" "$C_DIM" "$C_RESET" "$C_WARN" "$C_RESET"
+		else
+			printf "  %b+ Install%b    %b✓ Already installed%b    %b? Unknown%b\n" "$C_OK" "$C_RESET" "$C_DIM" "$C_RESET" "$C_WARN" "$C_RESET"
+		fi
 	fi
 	for module in 0 1 2; do
 		((enabled[module] && module_count[module])) || continue
 		IFS=, read -r -a items <<< "${module_picks[module]}"
-		printf "%b  %b── %s  ·  %d ─────────────────────────────────────────────────────%b\n" "$spacing" "$C_TITLE" "${APP_LABELS[module]}" "${#items[@]}" "$C_RESET"
+		printf "%b" "$spacing"
+		section_heading "${APP_LABELS[module]}  ·  ${#items[@]}"
 		col=0
 		for item in "${items[@]}"; do
 			kind=${item%%:*}
@@ -807,9 +915,7 @@ print_preview_packages() {
 				esac
 			fi
 			if [[ $name == rtk && $shared == 1 ]]; then name+=" (shared)"; fi
-			printf "    %b%s%b %-*s" "$color" "$symbol" "$C_RESET" "$((col == 2 ? 0 : 19))" "$name"
-			col=$(((col + 1) % 3))
-			if ((col == 0)); then printf '\n'; fi
+			preview_cell "$symbol" "$color" "$name"
 		done
 		if ((col)); then printf '\n'; fi
 	done
@@ -818,19 +924,20 @@ print_preview_packages() {
 print_preview_environment() {
 	local i col=0 symbol='+' color=$C_OK
 	if [[ $ACTION == uninstall ]]; then symbol='−' color=$C_ERROR; fi
-	printf "  %b── Environment  ·  %d ─────────────────────────────────────────────%b\n" "$C_TITLE" "$ENV_SELECTED" "$C_RESET"
+	section_heading "Environment  ·  $ENV_SELECTED"
 	for i in "${!ENV_LABELS[@]}"; do
 		((ENV_PICKS[i])) || continue
-		printf "    %b%s%b %-*s" "$color" "$symbol" "$C_RESET" "$((col == 2 ? 0 : 19))" "${ENV_LABELS[i]}"
-		col=$(((col + 1) % 3))
-		if ((col == 0)); then printf '\n'; fi
+		preview_cell "$symbol" "$color" "${ENV_LABELS[i]}"
 	done
 	if ((col)); then printf '\n'; fi
 }
 
 print_preview_summary() {
 	if [[ $SCOPE != conf ]]; then print_preview_packages; fi
-	if ((ENV_SELECTED)); then print_preview_environment; fi
+	if ((ENV_SELECTED)); then
+		if ((FRAME_ROWS >= 32 && APP_SELECTED)); then printf '\n'; fi
+		print_preview_environment
+	fi
 	local hooks=()
 	if [[ $SCOPE != conf ]]; then
 		if ((APP_CLAUDE)) && [[ ,${module_picks[1]}, == *,formula:dippy,* ]]; then hooks+=("Dippy · ~/.claude/settings.json"); fi
@@ -838,54 +945,97 @@ print_preview_summary() {
 		if ((APP_CHATGPT)) && [[ ,${module_picks[2]}, == *,formula:rtk,* ]]; then hooks+=("RTK · ~/.codex/hooks.json"); fi
 	fi
 	if ((${#hooks[@]})); then
-		printf "  %b── Managed settings ───────────────────────────────────────────────%b\n" "$C_TITLE" "$C_RESET"
-		printf "  - %s\n" "${hooks[@]}"
+		if ((FRAME_ROWS >= 32)); then printf '\n'; fi
+		section_heading "Managed settings"
+		printf "    %s\n" "${hooks[@]}"
 	fi
+}
+
+# Prefer breaks between packages, keeping continuation lines under the command.
+preview_line() {
+	local line=$1 width=$((BODY_WIDTH - 2)) part
+	if ((width < 1)); then width=1; fi
+	if [[ ${2:-} == command ]]; then
+		printf "  %b$ %b" "$C_ACCENT" "$C_RESET"
+	else
+		printf "    "
+	fi
+	while ((${#line} > width)); do
+		part=${line:0:width}
+		if [[ $part == *,* ]]; then
+			part="${part%,*},"
+		elif [[ $part == *" "* ]]; then
+			part=${part% *}
+		fi
+		printf '%s\n    ' "$part"
+		line=${line:${#part}}
+		line=${line# }
+	done
+	printf '%s\n' "$line"
 }
 
 print_preview_commands() {
-	printf '  %s\n' "${COMMANDS[@]}"
+	local command
+	section_heading "Commands  ·  ${#COMMANDS[@]}"
+	for command in "${COMMANDS[@]}"; do preview_line "$command" command; done
 	if ((ENV_SELECTED)); then
-		printf '\n  Environment paths\n'
+		section_heading "Environment paths"
 		if [[ ${ENV_PICKS[0]} -eq 1 ]]; then
-			if [[ $ACTION == install ]] || environment_link_matches "$script_dir" .zshrc; then printf "  - configs/zsh/zshrc -> ~/.zshrc\n"; fi
-			if [[ $ACTION == install ]] || environment_link_matches "$script_dir" .p10k.zsh; then printf "  - configs/zsh/p10k.zsh -> ~/.p10k.zsh\n"; fi
+			if [[ $ACTION == install ]] || environment_link_matches "$script_dir" .zshrc; then preview_line "configs/zsh/zshrc -> ~/.zshrc"; fi
+			if [[ $ACTION == install ]] || environment_link_matches "$script_dir" .p10k.zsh; then preview_line "configs/zsh/p10k.zsh -> ~/.p10k.zsh"; fi
 		fi
-		if [[ ${ENV_PICKS[1]} -eq 1 ]]; then printf "  - configs/tmux/tmux.conf -> ~/.tmux.conf\n"; fi
-		if [[ ${ENV_PICKS[2]} -eq 1 ]]; then printf "  - configs/vi/vim/vimrc -> ~/.vimrc\n"; fi
-		if [[ ${ENV_PICKS[3]} -eq 1 ]]; then printf "  - configs/vi/nvim -> ~/.config/nvim\n"; fi
-		if [[ ${ENV_PICKS[4]} -eq 1 ]]; then printf "  - configs/ghostty -> ~/.config/ghostty\n"; fi
+		if [[ ${ENV_PICKS[1]} -eq 1 ]]; then preview_line "configs/tmux/tmux.conf -> ~/.tmux.conf"; fi
+		if [[ ${ENV_PICKS[2]} -eq 1 ]]; then preview_line "configs/vi/vim/vimrc -> ~/.vimrc"; fi
+		if [[ ${ENV_PICKS[3]} -eq 1 ]]; then preview_line "configs/vi/nvim -> ~/.config/nvim"; fi
+		if [[ ${ENV_PICKS[4]} -eq 1 ]]; then preview_line "configs/ghostty -> ~/.config/ghostty"; fi
 	fi
 }
 
+# Measure the shortcut strip using the same wrapping as the displayed footer.
+preview_capacity() {
+	local FRAME="" FOOTER_ROWS=0
+	print_frame_footer "$1"
+	size=$((FRAME_ROWS - HEADER_ROWS - FOOTER_ROWS))
+	if ((size < 1)); then size=1; fi
+}
+
 print_preview() {
-	local lines=() line body key help page=0 pages size i commands=0 toggle color=$C_OK
-	if [[ $ACTION == uninstall ]]; then color=$C_ERROR; fi
+	local lines=() line body key help page=0 pages size i commands=0 toggle
+	local starts end
 	while true; do
 		begin_frame
-		size=$((FRAME_ROWS - 5))
-		if ((size < 1)); then size=1; fi
+		print_frame_header "$(action_label)" Preview 4
 		if ((commands)); then
 			toggle=Summary
-			body=$(print_preview_commands | fold -w "$FRAME_WIDTH")
+			body=$(print_preview_commands)
 		else
 			toggle=Commands
 			body=$(print_preview_summary)
 		fi
 		lines=()
 		while IFS= read -r line; do lines+=("$line"); done <<< "$body"
-		pages=$(((${#lines[@]} + size - 1) / size))
+		mark_header
+		help="[←] Edit  [C] $toggle  [Enter/→] Continue  [Q] Quit"
+		preview_capacity "$help"
+		if ((${#lines[@]} > size)); then preview_capacity "[↑/↓] 1/2  $help"; fi
+		# Keep group headings with their first item.
+		starts=(0)
+		i=0
+		while ((i + size < ${#lines[@]})); do
+			end=$((i + size))
+			if ((size > 1)) && [[ ${lines[end-1]} == *"── "* ]]; then end=$((end - 1)); fi
+			i=$end
+			starts+=("$i")
+		done
+		pages=${#starts[@]}
+		starts+=("${#lines[@]}")
 		if ((page >= pages)); then page=$((pages - 1)); fi
-		begin_content
-		frame_printf "  %b%s%b  /  Preview                                      04 / 06\n\n" "$color" "$(action_label)" "$C_RESET"
-		for ((i = page * size; i < (page + 1) * size && i < ${#lines[@]}; i++)); do
+		for ((i = starts[page]; i < starts[page+1]; i++)); do
 			frame_printf '%s\n' "${lines[i]}"
 		done
 		center_content
-		help="[←] Edit  [C] $toggle  [Enter/→] Continue  [Q] Quit"
 		if ((pages > 1)); then help="[↑/↓] $((page + 1))/$pages  $help"; fi
-		frame_printf "\n"
-		print_centered_help "$help"
+		print_frame_footer "$help"
 		show_frame
 		read_key || continue
 		case $key in
@@ -912,15 +1062,22 @@ confirm_screen() {
 		print_banner
 		print_frame_header "$(action_label) 5/6" "Confirm" 5
 
-		if [[ "${ACTION}" == "uninstall" ]]; then
-			frame_printf "  %bWarning:%b Uninstall removes managed links and restores available backups.\n\n" "${C_WARN}" "${C_RESET}"
+		if [[ $ACTION == uninstall ]]; then
+			frame_printf "  %bRemove selected items%b\n" "$C_WARN" "$C_RESET"
+			frame_printf "  %bManaged links will be removed.%b\n" "$C_DIM" "$C_RESET"
+			frame_printf "  %bAvailable backups will be restored.%b\n\n" "$C_DIM" "$C_RESET"
 		else
-			frame_printf "  Installer backs up existing files into %bbackups/%b when needed.\n\n" "${C_ACCENT}" "${C_RESET}"
+			frame_printf "  %bReady to install%b\n" "$C_TITLE" "$C_RESET"
+			if ((BODY_WIDTH >= 50)); then
+				frame_printf "  %bExisting files are backed up in %bbackups/%b%b as needed.%b\n\n" "$C_DIM" "$C_KEY" "$C_RESET" "$C_DIM" "$C_RESET"
+			else
+				frame_printf "  %bBackup folder  %bbackups/%b\n\n" "$C_DIM" "$C_KEY" "$C_RESET"
+			fi
 		fi
-
 		print_choices "$idx" "${options[@]}"
 		center_content
-		print_frame_footer "[←/→] Move  [↑/↓] Navigate  [Enter] Confirm  [Q] Quit"
+		frame_printf "\n"
+		print_frame_footer "[←] Back  [↑/↓] Move  [Enter] Confirm  [Q] Quit"
 		show_frame
 		read_key || continue
 		case "${key}" in
@@ -964,9 +1121,13 @@ draw_run_screen() {
 	RUN_HEADER=""
 	if [[ ( -n $current_cmd || -n ${RUN_LOG:-} ) && -t 1 && -t 2 && ${TERM:-} != dumb ]] && command -v python3 >/dev/null 2>&1; then
 		# The terminal renderer owns the active screen, including resize redraws.
-		frame_printf "%b%s 6/6 · %s%b\n" "$C_TITLE" "$(action_label)" "${6:-Running}" "$C_RESET"
+		local run_color=$C_TITLE
+		if [[ $ACTION == uninstall ]]; then run_color=$C_WARN; fi
+		frame_printf "%b%s 6/6 · %s%b\n" "$run_color" "$(action_label)" "${6:-Running}" "$C_RESET"
 		render_progress "$done_count" "$total_count"
-		frame_printf "%bCommand summary:%b success=%d failed=%d\n" "$C_ACCENT" "$C_RESET" "$success_count" "$fail_count"
+		local summary_color=$C_OK
+		if ((fail_count)); then summary_color=$C_ERROR; fi
+		frame_printf "%bCommand summary:%b %bsuccess=%d failed=%d%b\n" "$C_DIM" "$C_RESET" "$summary_color" "$success_count" "$fail_count" "$C_RESET"
 		if [[ -n $current_cmd ]]; then
 			frame_printf "%bCurrent [%d/%d]%b" "$C_TITLE" "$((done_count + 1))" "$total_count" "$C_RESET"
 		elif ((fail_count)); then
@@ -1027,11 +1188,11 @@ run_commands() {
 	unset LICHT_FAILURES
 	start_report
 	RUN_LOG=""
-	trap 'rm -f "$LICHT_FAILURES"; if [[ -n $RUN_LOG ]]; then rm -f "$RUN_LOG" "$RUN_LOG.scroll"; fi' EXIT
+	trap 'restore_screen; rm -f "$LICHT_FAILURES"; if [[ -n $RUN_LOG ]]; then rm -f "$RUN_LOG" "$RUN_LOG.scroll"; fi' EXIT
 	if [[ -t 0 && -t 1 && -t 2 && ${TERM:-} != dumb ]] && command -v python3 >/dev/null 2>&1; then
 		RUN_LOG=$(mktemp "${TMPDIR:-/tmp}/licht-run.XXXXXXXX") || RUN_LOG=""
 	fi
-	local i
+	local i started status
 	local success_count=0
 	local fail_count=0
 	local done_count=0
@@ -1041,15 +1202,17 @@ run_commands() {
 		if [[ -n $RUN_LOG ]]; then
 			printf '[%d/%d] %s\n' "$((i + 1))" "${#COMMANDS[@]}" "${COMMANDS[i]}" >>"$RUN_LOG"
 		fi
+		started=$SECONDS
 		if run_component "${COMMANDS[i]}" execute_command "${COMMANDS[i]}"; then
 			success_count=$((success_count + 1))
 			done_count=$((done_count + 1))
-			[[ -z $RUN_LOG ]] || printf '\nOK\n\n' >>"$RUN_LOG"
+			[[ -z $RUN_LOG ]] || printf '✓ OK  ·  %ds\n\n' "$((SECONDS - started))" >>"$RUN_LOG"
 			[[ -n $RUN_HEADER ]] || printf "%s  %bOK%b\n\n" "$CONTENT_MARGIN" "${C_OK}" "${C_RESET}"
 		else
+			status=$?
 			fail_count=$((fail_count + 1))
 			done_count=$((done_count + 1))
-			[[ -z $RUN_LOG ]] || printf '\nFAILED\n\n' >>"$RUN_LOG"
+			[[ -z $RUN_LOG ]] || printf '✗ FAILED  ·  exit %d  ·  %ds\n\n' "$status" "$((SECONDS - started))" >>"$RUN_LOG"
 			[[ -n $RUN_HEADER ]] || printf "%s  %bFAILED%b\n\n" "$CONTENT_MARGIN" "${C_ERROR}" "${C_RESET}"
 			if [[ "$ACTION" != install ]]; then break; fi
 		fi
@@ -1072,6 +1235,12 @@ run_commands() {
 }
 
 main_loop() {
+	# Keep the caller's screen and scrollback intact across all menu redraws.
+	if [[ -t 0 && -t 1 && ${TERM:-} != dumb ]]; then
+		trap restore_screen EXIT
+		ALT_SCREEN=1
+		printf '\033[?1049h'
+	fi
 	if [[ $OSTYPE == darwin* && -t 0 && -t 1 ]] && command -v im-select >/dev/null 2>&1; then
 		im-select com.apple.keylayout.ABC >/dev/null 2>&1 || im-select com.apple.keylayout.US >/dev/null 2>&1 || :
 	fi
@@ -1149,4 +1318,5 @@ main_loop() {
 }
 
 OS_DISPLAY=$(detect_os_display)
-main_loop
+# Parse the exit with the call so Bash never reads a changed file after the menu.
+main_loop; exit "$?"

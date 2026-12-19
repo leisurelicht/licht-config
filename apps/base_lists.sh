@@ -28,6 +28,12 @@ BASE_BREW_ITEMS=(
 	"formula:nmap"
 	"formula:uv"
 	"formula:rtk"
+)
+# The im-select formula only ships macOS binaries.
+if [[ $(uname -s) == Darwin ]]; then
+	BASE_BREW_ITEMS+=("formula:im-select:daipeihust/tap")
+fi
+BASE_BREW_ITEMS+=(
 	"cask:google-chrome"
 	"cask:itsycal"
 	"cask:browserino:alexstrnik/browserino"
@@ -37,6 +43,6 @@ BASE_BREW_ITEMS=(
 	"cask:obsidian"
 	"cask:geph"
 	"cask:visual-studio-code"
-	"cask:codeisland"
+	"cask:codeisland:wxtsky/tap"
 	"cask:masscode"
 )

@@ -70,22 +70,23 @@ ensure_dir_exists() {
 }
 
 ensure_brew_formula() {
-	local formula_name=$1
+	local formula_name=$1 tap_name=${2:-}
 
-	if ! has brew; then
-		if [[ ${DRY_RUN} -eq 1 ]]; then
-			log_dry "brew install ${formula_name}"
-			return 0
-		fi
+	if ! has brew && [[ ${DRY_RUN} -eq 0 ]]; then
 		fail "[ brew ] is not installed."
 	fi
 
 	if brew_has "${formula_name}"; then
 		log_ok "[ ${formula_name} ] has been installed."
-	else
-		log_step "Install [ ${formula_name} ]."
-		run_item "$formula_name (formula)" run_cmd brew install "${formula_name}" || return 1
+		return 0
 	fi
+	if [[ -n $tap_name ]]; then
+		ensure_brew_tap "$tap_name" "$formula_name" || return 1
+		log_step "Trusting formula $tap_name/$formula_name"
+		run_item "$formula_name (trust)" run_cmd brew trust --formula "$tap_name/$formula_name" || return 1
+	fi
+	log_step "Install [ ${formula_name} ]."
+	run_item "$formula_name (formula)" run_cmd brew install "${formula_name}" || return 1
 }
 
 ensure_brew_cask() {
@@ -328,6 +329,18 @@ install_fzf() {
 	"$prefix/install"
 }
 
+install_vim_plugins() {
+	# The colorscheme (E185) is itself a plugin on a fresh install.
+	# vim-plug marks failed downloads with "x " without setting Vim's exit code.
+	run_cmd vim -Es -Nu NONE -i NONE -V1 \
+		-c 'try | silent source ~/.vimrc | catch /E185:/ | endtry' \
+		-c 'if !exists(":PlugInstall") | echo "Error: vim-plug did not load\n" | cquit | endif' \
+		-c 'silent PlugInstall --sync' \
+		-c 'if search("^x ", "cw") | echo "Error:" getline(".")[2:] trim(getline(line(".") + 1)) . "\n" | cquit | endif' \
+		-c 'qa!' </dev/null 2>&1 | tr -d '\r'
+	return "${PIPESTATUS[0]}"
+}
+
 ensure_homebrew() {
 	if ! has brew; then
 		log_step "[ brew ] is not installed, start to install."
@@ -372,9 +385,7 @@ install_on_mac() {
 	fi
 
 	if [[ ${vim} == 1 || ${neovim} == 1 ]]; then
-		if ensure_brew_tap daipeihust/tap im-select; then
-			ensure_brew_formula im-select
-		fi
+		ensure_brew_formula im-select daipeihust/tap
 	fi
 
 	if [[ ${vim} == 1 ]]; then
@@ -793,7 +804,7 @@ if [[ ${vim} == 1 ]]; then
 	# 安装vim插件
 	log_info "Install vim plugins"
 	if has vim; then
-		run_cmd vim +PlugInstall +UpdateRemotePlugins +qa || record_failure "vim (plugins)" "Command failed (exit $?)"
+		run_item "vim (plugins)" install_vim_plugins || :
 	else
 		log_warn "vim not found, skip plugin install."
 	fi

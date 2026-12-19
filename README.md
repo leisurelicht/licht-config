@@ -89,13 +89,13 @@ git submodule update --init --recursive
 ./launcher.sh
 ```
 
-On macOS, the interactive Launcher uses `im-select` when available to switch to the ABC keyboard layout at startup. If the command fails, it tries U.S.
+On macOS, Base includes `im-select` as a formula. Vim and Neovim also install it if missing, even when Base is skipped. The interactive Launcher uses it when available to switch to the ABC keyboard layout at startup. If the command fails, it tries U.S.
 
 Choose `Install` or `Uninstall`, then select `Apps only`, `Environment only` or `All`. In the Launcher, `All` opens both selection screens with the defaults below. Press Space to toggle a component and `b` to change Base mode. Selecting a module expands its package list. Deselecting it collapses the list and preserves your picks for this session. The marks reflect Homebrew records when the Apps screen opens (● installed, ○ absent, ? unavailable). RTK is shared across modules. Preview groups selected packages by module, counts shared RTK once and lists selected Environment configurations by name. Use ↑/↓ to page through long lists, `c` to inspect commands and configuration paths, ← to edit, or Enter to continue to confirmation.
 
 For installation or removal, highlight Base, Claude or ChatGPT and press `p` to enable that module and edit its grid. Use arrows to move, Space to toggle a package, `a` to select or clear all visible packages in that module, and Enter to return. Mode changes preserve picks. Only visible selections are processed, and an empty selection skips the module.
 
-- Install preselects only missing packages.
+- Install preselects only missing packages. It also recognizes a standalone `ChatGPT.app` in `/Applications` or `~/Applications` as installed. The CLI keeps that copy even when ChatGPT is explicitly selected.
 - Uninstall shows only packages Homebrew reports as installed and starts with **nothing checked**. Shared RTK is protected and omitted. The Launcher always passes the exact selection, even after selecting all.
 - Direct CLI calls without a package list still apply to the entire mode. For example, `./scripts/uninstall.sh --apps base all formula:wget,cask:obsidian` limits removal to those two packages.
 
@@ -137,6 +137,12 @@ Base mode (`all`, `formula` or `cask`) filters only the Base list and defaults t
 Use `./scripts/install.sh --dry-run --apps all` to preview the app installers. To uninstall a component, use the same arguments with `./scripts/uninstall.sh`.
 
 The Launcher [Run panel](scripts/lib/run_output.py) keeps progress, command counts and the current command above a scrolling log area. Resizing the terminal recenters the panel and redraws recent logs without restarting the command. During execution, press ↑ to browse earlier output (`History`) while commands keep running. Press ↓ to reach the bottom and resume following new output (`Live`). Other input goes to the command with terminal echo disabled. After the run finishes, use ↑/↓ to scroll through all commands and their output. Press Enter to exit and delete the temporary log. Redirected output, dumb terminals and systems without Python 3 use the original command output.
+
+The log divider shows live `WARN` and `ERROR` totals across all commands, even while you browse history or filter the log. Each message counts once, regardless of line wrapping. Command status markers and the final failure report do not increase the totals.
+
+Press `Ctrl+F` during execution or on the finished screen to switch between `All logs` and `Warnings + errors`. The filter follows you across commands and keeps the full log available. It includes warning and error messages, their continuation lines and the failure report. Common interactive prompts stay visible during execution. Switch back to `All logs` for unlabelled tool output.
+
+The Run history groups output by command and shows elapsed time and the exit code for failures. Set `LOG_SHOW_TIME=0` to hide timestamps, `LOG_THEME=minimal` for compact labels, or `NO_COLOR=1` for plain log text.
 
 Install continues after individual Homebrew failures. [The shared reporter](scripts/lib/failures.sh) combines package, tap, post-install and configuration errors into one report. The final screen counts top-level commands and lists failed packages with the failing step and diagnostic. A failed run exits with status 1. Uninstall stops on the first failed command.
 
@@ -372,6 +378,17 @@ Select `ghostty` in Environment to link `configs/ghostty` to `~/.config/ghostty`
 ### Helper scripts
 
 [The Homebrew installer](scripts/brew.sh) reads the [Base](apps/base_lists.sh), [Claude](apps/claude_lists.sh) and [ChatGPT](apps/chatgpt_lists.sh) package lists. Use the main installer for complete module setup.
+
+Before installing a missing third-party package, the installers grant [Homebrew trust](https://docs.brew.sh/Tap-Trust) only for these individual items.
+
+| Component | Type | Package |
+| --- | --- | --- |
+| Base | Cask | `alexstrnik/browserino/browserino` |
+| Base | Cask | `wxtsky/tap/codeisland` |
+| Claude | Formula | `ldayton/dippy/dippy` |
+| Base, Vim and Neovim on macOS | Formula | `daipeihust/tap/im-select` |
+
+Existing installations and dry runs leave trust unchanged. If a trust request fails, the installer skips that package, reports the error and continues with the remaining items.
 
 ```bash
 ./scripts/brew.sh formula base

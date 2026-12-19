@@ -20,7 +20,11 @@ show_failures() {
 record_failure() {
 	install_status=1
 	printf '  - %s: %s\n' "$1" "$2" >>"$LICHT_FAILURES"
-	printf '[ERROR] %s: %s\n' "$1" "$2" >&2
+	if [[ -t 2 ]] && declare -F log_error >/dev/null; then
+		log_error "$1: $2"
+	else
+		printf '[ERROR] %s: %s\n' "$1" "$2" >&2
+	fi
 }
 
 # Keep live output and capture the command's status, not tee's.

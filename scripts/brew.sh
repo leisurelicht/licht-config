@@ -25,6 +25,8 @@ claude)
 chatgpt)
 	# shellcheck source=../apps/chatgpt_lists.sh
 	source "$script_dir/../apps/chatgpt_lists.sh"
+	# shellcheck source=lib/chatgpt.sh
+	source "$script_dir/lib/chatgpt.sh"
 	BREW_ITEMS=("${CHATGPT_BREW_ITEMS[@]}")
 	;;
 *) echo "Unknown app module: $module" >&2; exit 1 ;;
@@ -127,15 +129,19 @@ is_item_installed() {
 }
 
 is_cask_deprecated() {
-	local item_name=$1
-	local info_output
-
-	info_output=$(brew info --cask "${item_name}" 2>&1)
-	if echo "${info_output}" | grep -qi "deprecated"; then
-		CASK_DEPRECATED_REASON=$(echo "${info_output}" | grep -i "deprecated" | head -1)
-		return 0
-	fi
-	return 1
+	local item_name=$1 info
+	# A warning about deprecated cask syntax says nothing about the app.
+	# When metadata is unavailable, let brew install decide.
+	command -v python3 >/dev/null 2>&1 || return 1
+	info=$(brew info --cask --json=v2 "$item_name" 2>/dev/null) || return 1
+	[[ -n "$info" ]] || return 1
+	CASK_DEPRECATED_REASON=$(python3 -c '
+import json, sys
+cask = json.load(sys.stdin)["casks"][0]
+if cask.get("deprecated") is not True:
+    sys.exit(1)
+print(cask.get("deprecation_reason") or "")
+' <<<"$info" 2>/dev/null)
 }
 
 install_item() {
@@ -205,10 +211,15 @@ for item in "${BREW_ITEMS[@]}"; do
 		continue
 	fi
 
+	if [[ $module:$BREW_ITEM_TYPE:$BREW_ITEM_NAME == chatgpt:cask:chatgpt ]] && app_path=$(chatgpt_app_path); then
+		log_ok "Keeping existing $app_path (outside Homebrew)"
+		continue
+	fi
+
 	if [[ "${BREW_ITEM_TYPE}" == "cask" ]]; then
 		if is_cask_deprecated "${BREW_ITEM_NAME}"; then
 			log_warn "${BREW_ITEM_NAME} is deprecated, skipping installation"
-			log_warn "  Reason: ${CASK_DEPRECATED_REASON}"
+			if [[ -n "$CASK_DEPRECATED_REASON" ]]; then log_warn "  Reason: ${CASK_DEPRECATED_REASON}"; fi
 			continue
 		fi
 	fi
@@ -217,10 +228,14 @@ for item in "${BREW_ITEMS[@]}"; do
 		continue
 	fi
 
-	if [[ "$BREW_ITEM_TYPE:$BREW_ITEM_TAP/$BREW_ITEM_NAME" == "cask:alexstrnik/browserino/browserino" ]]; then
-		log_step "Trusting Browserino cask"
-		run_item "browserino (trust)" brew trust --cask "$BREW_ITEM_TAP/$BREW_ITEM_NAME" || continue
-	fi
+	# Adding a tap to a package list does not automatically grant trust.
+	case "$BREW_ITEM_TYPE:$BREW_ITEM_TAP/$BREW_ITEM_NAME" in
+	cask:alexstrnik/browserino/browserino|cask:wxtsky/tap/codeisland|\
+	formula:ldayton/dippy/dippy|formula:daipeihust/tap/im-select)
+		log_step "Trusting $BREW_ITEM_TYPE $BREW_ITEM_TAP/$BREW_ITEM_NAME"
+		run_item "$BREW_ITEM_NAME (trust)" brew trust "--$BREW_ITEM_TYPE" "$BREW_ITEM_TAP/$BREW_ITEM_NAME" || continue
+		;;
+	esac
 
 	log_step "Installing ${BREW_ITEM_TYPE} ${BREW_ITEM_NAME}"
 	label=$BREW_ITEM_TYPE
