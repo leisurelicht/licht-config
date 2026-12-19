@@ -105,6 +105,7 @@ LAUNCH
 	[[ $(COLUMNS=102 LINES=36 BREW_STATE=empty bash launcher.sh <<< $'\n\n\n') == $'./scripts/install.sh --apps base all\n'"$defaults" ]] || fail "Wrong Launcher defaults"
 	grep -q 'Environment  ·  5' summary && grep -q '+.* Zsh .* Tmux .* Vim' summary && grep -q '+.* Neovim .* Ghostty' summary || fail "Missing environment names in mixed preview"
 	if grep -Eq 'claude-code|chatgpt|rtk|/3 selected' screen; then fail "Inactive module grids should be collapsed"; fi
+	grep -Eq '^ {37}[^ ]*\[B\].*\[all\]' screen || fail "Wide Base filter not centered"
 	# Tall screens add space between modules, never between a label and its description.
 	grep -q '] Claude .*Claude Code and shell integrations' screen || fail "Wrapped Claude description"
 	grep -q '] ChatGPT .*ChatGPT desktop app and Codex CLI' screen || fail "Wrapped ChatGPT description"
@@ -156,6 +157,11 @@ LAUNCH
 	[[ $(BREW_STATE=repair bash launcher.sh <<< $'j\nj\npa\n') == './scripts/uninstall.sh --apps base all cask:browserino,cask:codeisland,cask:quickrecorder' ]] || fail "Uninstall changed trust"
 	[[ $(BREW_STATE=unknown bash launcher.sh <<< $'\n\n\n') == "$defaults" ]] || fail "Unknown status should skip Base and allow Environment"
 	[[ $(bash launcher.sh <<< $'\nj\npaajjjjjj \n') == './scripts/install.sh --apps base all cask:google-chrome' ]] || fail "Wrong cross-group navigation"
+	# Every Base mode has the same visible width, independent of ANSI colors.
+	COLUMNS=40 LINES=40 bash launcher.sh <<< $'\nj\nbbq' >/dev/null
+	for label in all formula cask; do
+		grep -Eq "^ {6}[^ ]*\\[B\\].*\\[$label\\]" screen || fail "Base $label filter not centered"
+	done
 	# Down follows the visible column count after a resize.
 	[[ $(COLUMNS=64 LINES=20 bash launcher.sh <<< $'\nj\npaaj \n') == './scripts/install.sh --apps base all formula:git' ]] || fail "Wrong two-column navigation"
 	[[ $(COLUMNS=40 LINES=16 bash launcher.sh <<< $'\nj\npaaj \n') == './scripts/install.sh --apps base all formula:wget' ]] || fail "Wrong single-column navigation"

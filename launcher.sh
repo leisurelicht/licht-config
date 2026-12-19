@@ -573,15 +573,15 @@ print_package_grid() {
 	local i id name mark color mode col=0 box field_width style
 	local cell=$(((BODY_WIDTH - 4) / GRID_COLS))
 	if ((module == 0)); then
-		frame_printf "      %b[B]%b" "$C_KEY" "$C_RESET"
+		local modes=("$C_KEY" "[B]")
 		for mode in all formula cask; do
 			if [[ $mode == "$BASE_MODE" ]]; then
-				frame_printf "  %b[%s]%b" "$C_TITLE" "$mode" "$C_RESET"
+				modes+=("$C_TITLE" "[$mode]")
 			else
-				frame_printf "  %b%s%b" "$C_DIM" "$mode" "$C_RESET"
+				modes+=("$C_DIM" "$mode")
 			fi
 		done
-		frame_printf '\n'
+		print_status_legend "${modes[@]}"
 	fi
 	if ((${#grid_ids[@]} == 0)); then
 		frame_printf "      %bNo packages to show.%b\n" "$C_DIM" "$C_RESET"
