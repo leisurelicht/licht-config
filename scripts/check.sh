@@ -71,7 +71,7 @@ brew() {
 	echo "$*" >>queries
 	case ${BREW_STATE:-mixed} in
 	empty) return 0 ;;
-	protected) echo rtk; return 0 ;;
+	protected) printf 'rtk\nim-select\n'; return 0 ;;
 	unknown) return 1 ;;
 	esac
 	case "$*" in
@@ -146,6 +146,7 @@ LAUNCH
 	for state in empty protected unknown; do
 		[[ $(BREW_STATE=$state bash launcher.sh <<< $'j\nj\npjq') == '' ]] || fail "Unexpected uninstall with $state inventory"
 		grep -q '0/0 selected' screen || fail "Expected empty $state inventory"
+		if grep -Eq 'im-select|rtk' screen; then fail "Launcher offered a shared formula for removal"; fi
 	done
 
 	mock_chatgpt_app "$LICHT_APPLICATIONS_DIR"
@@ -207,8 +208,6 @@ check_modules() {
 	scripts/install.sh --apps base formula formula:im-select >out
 	[[ $(grep -E '^(tap daipeihust/tap|trust .*im-select|install im-select)$' calls) == $'tap daipeihust/tap\ntrust --formula daipeihust/tap/im-select\ninstall im-select' ]] ||
 		fail "Base and Vim should trust and install im-select only once"
-	scripts/uninstall.sh --apps base all formula:im-select >out
-	[[ ! -e im-select-installed ]] || fail "Could not remove im-select from Base"
 	local action
 	for action in install uninstall; do
 		if "scripts/$action.sh" --apps brew all >out 2>&1; then fail "$action accepted obsolete brew module"; fi
@@ -217,18 +216,24 @@ check_modules() {
 	[[ ! -e .claude && ! -e .codex ]] || fail "Base created assistant settings"
 	touch wget-installed
 	local invalid
-	for invalid in '' 'formula:wget,cask:unknown' 'formula:wget,formula:wget' 'formula:wget,formula:rtk'; do
+	for invalid in '' 'formula:wget,cask:unknown' 'formula:wget,formula:wget' 'formula:wget,formula:rtk' \
+		'formula:im-select' 'formula:wget,formula:im-select'; do
 		if scripts/uninstall.sh --apps base all "$invalid" >out 2>&1; then fail "Accepted invalid uninstall list"; fi
-		[[ -e wget-installed && -e google-chrome-installed ]] || fail "Partial removal on invalid selection"
+		[[ -e wget-installed && -e google-chrome-installed && -e im-select-installed ]] || fail "Partial removal on invalid selection"
 	done
 	scripts/uninstall.sh --apps base all formula:wget >out
 	[[ ! -e wget-installed && -e google-chrome-installed ]] || fail "Wrong individual removal"
+	touch wget-installed
+	scripts/uninstall.sh --apps base formula >out
+	[[ ! -e wget-installed && -e im-select-installed && -e google-chrome-installed ]] || fail "Wrong Base formula removal"
 	scripts/uninstall.sh --apps base cask >out
 	[[ ! -e google-chrome-installed ]] || fail "Base uninstall did not remove cask"
 	rm calls
 	scripts/install.sh --apps base cask >out
 	grep -q '^install --cask google-chrome$' calls || fail "Missing Base cask"
 	if grep -q '^install [^-]' calls; then fail "Base cask installed a formula"; fi
+	scripts/uninstall.sh --apps base >out
+	[[ ! -e google-chrome-installed && -e im-select-installed ]] || fail "Base removal should keep im-select"
 	rm calls
 
 	mkdir -p .codex
@@ -308,8 +313,9 @@ check_modules() {
 	scripts/uninstall.sh --apps claude >out
 	cmp claude-original .claude/settings.json || fail "Out-of-order removal lost original settings"
 	mv .claude/settings.json claude-restored
-	if grep -q '^uninstall rtk$' calls; then fail "Removed shared RTK"; fi
-	rm calls
+	if grep -Eq '^uninstall (rtk|im-select)$' calls; then fail "Removed a shared formula"; fi
+	# Start the standalone editor dependency checks with im-select missing.
+	rm calls im-select-installed
 }
 
 check_run_output() (

@@ -96,7 +96,8 @@ Choose `Install` or `Uninstall`, then select `Apps only`, `Environment only` or 
 For installation or removal, highlight Base, Claude or ChatGPT and press `p` to enable that module and edit its grid. Use arrows to move, Space to toggle a package, `a` to select or clear all visible packages in that module, and Enter to return. Mode changes preserve picks. Only visible selections are processed, and an empty selection skips the module.
 
 - Install preselects only missing packages. It also recognizes a standalone `ChatGPT.app` in `/Applications` or `~/Applications` as installed. The CLI keeps that copy even when ChatGPT is explicitly selected.
-- Uninstall shows only packages Homebrew reports as installed and starts with **nothing checked**. Shared RTK is protected and omitted. The Launcher always passes the exact selection, even after selecting all.
+- Uninstall shows only packages Homebrew reports as installed and starts with **nothing checked**. The Launcher hides RTK and `im-select` and always passes the exact selection, even after selecting all.
+- Module and full uninstalls keep RTK and `im-select` so assistant hooks and editor integrations can still use them. If an explicit CLI selection includes either package, the uninstaller rejects the entire selection before removing anything.
 - Direct CLI calls without a package list still apply to the entire mode. For example, `./scripts/uninstall.sh --apps base all formula:wget,cask:obsidian` limits removal to those two packages.
 
 | 快捷键 | 操作 |

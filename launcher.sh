@@ -461,7 +461,10 @@ collect_packages() {
 		name=${item#*:}
 		name=${name%%:*}
 		package_status "$kind" "$name"
-		if [[ $ACTION == uninstall && ( $package_mark != '●' || $name == rtk ) ]]; then continue; fi
+		if [[ $ACTION == uninstall ]]; then
+			[[ $package_mark == '●' ]] || continue
+			is_protected_brew_item "$kind" "$name" && continue
+		fi
 		if [[ -z ${PACKAGE_DISABLED[id]:-} ]]; then
 			PACKAGE_DISABLED[id]=1
 			if [[ $package_mark == '○' ]]; then PACKAGE_DISABLED[id]=0; fi

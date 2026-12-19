@@ -48,7 +48,8 @@ print_usage() {
 Usage:
   ./scripts/uninstall.sh --apps <all|base|claude|chatgpt> [base_mode]
   ./scripts/uninstall.sh --apps <base|claude|chatgpt> all <type:name,...>
-      Remove selected app modules. Keep shared RTK installed.
+      Remove selected app modules. Keep RTK and im-select installed.
+      Explicit selections containing either package are rejected before removal.
 
   ./scripts/uninstall.sh --conf <all|zsh|tmux|vim|neovim|ghostty|chatgpt>
       Remove managed links and restore backups. Ghostty also removes the
@@ -58,7 +59,7 @@ Usage:
       Uninstall all apps (if `brew` exists) + all configs.
 
   ./scripts/uninstall.sh --apps base [base_mode]
-      Uninstall packages listed in `apps/base_lists.sh`.
+      Uninstall eligible packages listed in `apps/base_lists.sh`.
 
   ./scripts/uninstall.sh --apps claude
       Uninstall Claude Code, remove managed RTK and Dippy hooks and uninstall unused Dippy.
@@ -152,9 +153,8 @@ uninstall_brew_items() {
 		parse_brew_item "$item" || fail "Invalid $module brew item format: $item"
 		[[ $mode == all || $mode == "$BREW_ITEM_TYPE" ]] || continue
 
-		# RTK may still be used by the other module or an existing user hook.
-		if [[ $BREW_ITEM_NAME == rtk ]]; then
-			log_info "Keep shared RTK"
+		if is_protected_brew_item "$BREW_ITEM_TYPE" "$BREW_ITEM_NAME"; then
+			log_info "Keep shared ${BREW_ITEM_NAME/rtk/RTK}"
 			continue
 		fi
 		if [[ $module == claude && $BREW_ITEM_NAME == dippy ]]; then
@@ -204,7 +204,7 @@ uninstall_apps() {
 		for item in "${available[@]}"; do
 			parse_brew_item "$item" || fail "Invalid $app item: $item"
 			[[ $mode == all || $mode == "$BREW_ITEM_TYPE" ]] || continue
-			[[ $BREW_ITEM_NAME != rtk ]] || continue
+			is_protected_brew_item "$BREW_ITEM_TYPE" "$BREW_ITEM_NAME" && continue
 			if [[ ,$3, == *",$BREW_ITEM_TYPE:$BREW_ITEM_NAME,"* ]]; then
 				selected+=("$item")
 			fi

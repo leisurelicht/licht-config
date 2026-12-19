@@ -61,7 +61,7 @@ This repo is primarily a symlink-based config installer:
 ./scripts/uninstall.sh --conf <all|zsh|tmux|vim|neovim|ghostty|chatgpt>
 ```
 
-The optional mode filters only Base, even with `--apps all`. Installing Base can install RTK, but only the Claude and ChatGPT modules initialize it. Keep the shared RTK package on uninstall.
+The optional mode filters only Base, even with `--apps all`. Installing Base can install RTK, but only the Claude and ChatGPT modules initialize it. Keep RTK and `im-select` on uninstall. Use `is_protected_brew_item` in `scripts/lib/environment.sh` for the Launcher, explicit selection validation and bulk removal.
 
 The Launcher defaults to `base` in Apps. Keep `claude` and `chatgpt` opt-in. Environment preselects missing configurations only. Uninstall lists only configurations with managed links and starts unchecked. Keep the link checks in `scripts/lib/environment.sh` consistent with the installer. Environment never selects ChatGPT. CLI `--conf chatgpt` still manages links alone and `--conf all` includes them. On macOS only remove the Ghostty cask if this checkout installed it.
 

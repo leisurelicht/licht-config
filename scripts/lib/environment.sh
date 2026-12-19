@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
 
+# The launcher and uninstaller both keep dependencies shared across modules.
+is_protected_brew_item() {
+	[[ $1 == formula && ( $2 == rtk || $2 == im-select ) ]]
+}
+
 # Match only links created by this checkout. Zsh has two independent targets.
 environment_link_matches() {
 	local root=$1 target=$2 source_path
