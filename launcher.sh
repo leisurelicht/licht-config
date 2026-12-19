@@ -1072,6 +1072,10 @@ run_commands() {
 }
 
 main_loop() {
+	if [[ $OSTYPE == darwin* && -t 0 && -t 1 ]] && command -v im-select >/dev/null 2>&1; then
+		im-select com.apple.keylayout.ABC >/dev/null 2>&1 || im-select com.apple.keylayout.US >/dev/null 2>&1 || :
+	fi
+
 	while true; do
 		case ${STEP} in
 		1)

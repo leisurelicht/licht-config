@@ -89,6 +89,8 @@ git submodule update --init --recursive
 ./launcher.sh
 ```
 
+On macOS, the interactive Launcher uses `im-select` when available to switch to the ABC keyboard layout at startup. If the command fails, it tries U.S.
+
 Choose `Install` or `Uninstall`, then select `Apps only`, `Environment only` or `All`. In the Launcher, `All` opens both selection screens with the defaults below. Press Space to toggle a component and `b` to change Base mode. Selecting a module expands its package list. Deselecting it collapses the list and preserves your picks for this session. The marks reflect Homebrew records when the Apps screen opens (● installed, ○ absent, ? unavailable). RTK is shared across modules. Preview groups selected packages by module, counts shared RTK once and lists selected Environment configurations by name. Use ↑/↓ to page through long lists, `c` to inspect commands and configuration paths, ← to edit, or Enter to continue to confirmation.
 
 For installation or removal, highlight Base, Claude or ChatGPT and press `p` to enable that module and edit its grid. Use arrows to move, Space to toggle a package, `a` to select or clear all visible packages in that module, and Enter to return. Mode changes preserve picks. Only visible selections are processed, and an empty selection skips the module.
