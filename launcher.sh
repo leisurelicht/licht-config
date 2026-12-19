@@ -439,21 +439,40 @@ package_status() {
 		package_mark='?' package_color=$C_WARN
 	elif [[ $'\n'$installed$'\n' == *$'\n'"$name"$'\n'* ]]; then
 		package_mark='●' package_color=$C_OK
+	elif [[ $external_items == *",$kind:$name,"* ]]; then
+		package_mark='◐' package_color=$C_DIM
 	else
 		package_mark='○' package_color=$C_DIM
 	fi
+}
+
+# Snapshot external installs once for the grid and Preview.
+collect_external_packages() {
+	local item kind name package_mark package_color
+	external_items=,
+	for item in "$@"; do
+		kind=${item%%:*}
+		name=${item#*:}
+		name=${name%%:*}
+		package_status "$kind" "$name"
+		if [[ $package_mark == '○' ]] && external_package_path "$kind" "$name" >/dev/null; then
+			external_items+="$kind:$name,"
+		fi
+	done
 }
 
 # Stable indices keep each module's choices independent, including shared RTK.
 collect_packages() {
 	local module=$1 offset=$2
 	shift 2
-	local item kind name id target
+	local item kind name id target reason
 	grid_ids=()
 	module_picks[module]=""
 	module_packages[module]=""
 	module_trust[module]=""
 	module_count[module]=0
+	module_total[module]=0
+	trust_count=0
 	formula_count=0
 	for item in "$@"; do
 		id=$offset
@@ -463,17 +482,30 @@ collect_packages() {
 		name=${item#*:}
 		name=${name%%:*}
 		package_status "$kind" "$name"
+		reason=""
 		if [[ $ACTION == uninstall ]]; then
-			[[ $package_mark == '●' ]] || continue
-			is_protected_brew_item "$kind" "$name" && continue
+			if [[ $package_mark == '◐' ]]; then
+				reason=External
+			elif [[ $package_mark != '●' ]]; then
+				continue
+			elif is_protected_brew_item "$kind" "$name"; then
+				reason=Protected
+			fi
 		elif [[ $package_mark == '●' && $item == *:*:* ]]; then
 			target=${item%%:::*}
 			target=${target#*:*:}/$name
-			if brew_item_needs_trust "$kind" "$target"; then
+			if [[ $untrusted_items == '?' ]] && managed_brew_target "$kind" "$target"; then
+				package_mark='?' package_color=$C_WARN
+			elif brew_item_needs_trust "$kind" "$target"; then
+				trust_count=$((trust_count + 1))
 				package_mark='!' package_color=$C_WARN
 			fi
 		fi
-		if [[ -z ${PACKAGE_DISABLED[id]:-} ]]; then
+		grid_reason[id]=$reason
+		if [[ -z $reason ]]; then module_total[module]=$((module_total[module] + 1)); fi
+		if [[ -n $reason || $package_mark == '?' ]]; then
+			PACKAGE_DISABLED[id]=1
+		elif [[ -z ${PACKAGE_DISABLED[id]:-} ]]; then
 			PACKAGE_DISABLED[id]=1
 			if [[ $package_mark == '○' || $package_mark == '!' ]]; then PACKAGE_DISABLED[id]=0; fi
 		fi
@@ -492,7 +524,6 @@ collect_packages() {
 			module_count[module]=$((module_count[module] + 1))
 		fi
 	done
-	module_total[module]=${#grid_ids[@]}
 	if ((idx == module)); then
 		edit_ids=()
 		if ((${#grid_ids[@]})); then edit_ids=("${grid_ids[@]}"); fi
@@ -518,11 +549,13 @@ print_status_legend() {
 
 print_package_legend() {
 	if [[ $ACTION == install ]]; then
-		print_status_legend "$C_OK" "● Installed" "$C_DIM" "○ Missing" "$C_WARN" "! Trust only" "$C_WARN" "? Unknown"
+		local legend=("$C_OK" "● Installed" "$C_DIM" "○ Missing" "$C_WARN" "! Trust only" "$C_WARN" "? Unknown")
+		if [[ $external_items != , ]]; then legend+=("$C_DIM" "◐ External"); fi
+		print_status_legend "${legend[@]}"
 	elif [[ $installed_formula == '?' || $installed_cask == '?' ]]; then
 		print_status_legend "$C_WARN" "Only confirmed installs are shown."
 	else
-		print_status_legend "$C_OK" "● Installed" "$C_DIM" "Remove checked items"
+		print_status_legend "$C_OK" "● Installed" "$C_DIM" "[-] Read-only"
 	fi
 }
 
@@ -566,12 +599,20 @@ print_package_grid() {
 		fi
 		id=${grid_ids[i]}
 		name=${grid_names[id]}
-		if [[ $module != 0 && $name == rtk ]]; then name+=" (shared)"; fi
 		mark=${grid_marks[id]}
+		if [[ $ACTION == install && $mark == '◐' ]]; then
+			name+=" (External)"
+		elif [[ $ACTION == install && $module != 0 && $name == rtk ]]; then
+			name+=" (shared)"
+		fi
 		color=${grid_colors[id]}
 		if ((col == 0)); then frame_printf '      '; fi
 		box='[✓]' style=$C_ACCENT
 		if [[ ${PACKAGE_DISABLED[id]:-0} == 1 ]]; then box='[ ]' style=$C_DIM; fi
+		if [[ -n ${grid_reason[id]} ]]; then
+			box='[-]' mark=' ' color=$C_DIM
+			name+=" (${grid_reason[id]})"
+		fi
 		field_width=$((cell - 6))
 		if ((col == GRID_COLS - 1)); then field_width=0; fi
 		if ((idx == module && cursor == i)); then
@@ -609,10 +650,20 @@ edit_package_key() {
 		fi
 		if ((cursor >= total)); then cursor=$((total - 1)); fi
 		;;
-	" ") PACKAGE_DISABLED[id]=$((1 - ${PACKAGE_DISABLED[id]:-0})) ;;
+	" ")
+		if [[ -z ${grid_reason[id]} && ${grid_marks[id]} != '?' ]]; then
+			PACKAGE_DISABLED[id]=$((1 - ${PACKAGE_DISABLED[id]:-0}))
+		fi
+		;;
 	a|A)
-		if ((module_count[idx] == total)); then disable=1; fi
-		for id in "${edit_ids[@]}"; do PACKAGE_DISABLED[id]=$disable; done
+		disable=1
+		for id in "${edit_ids[@]}"; do
+			if [[ -z ${grid_reason[id]} && ${grid_marks[id]} != '?' && ${PACKAGE_DISABLED[id]} == 1 ]]; then disable=0; break; fi
+		done
+		for id in "${edit_ids[@]}"; do
+			[[ -z ${grid_reason[id]} && ${grid_marks[id]} != '?' ]] || continue
+			PACKAGE_DISABLED[id]=$disable
+		done
 		;;
 	""|p|P) cursor=-1 ;;
 	esac
@@ -638,25 +689,30 @@ menu_apps_multi() {
 	installed_cask=$(brew list --cask -1 2>/dev/null) || installed_cask='?'
 	untrusted_items=""
 	if [[ $ACTION == install ]]; then
-		untrusted_items=$(brew_untrusted_items) || untrusted_items=""
+		untrusted_items=$(brew_untrusted_items) || untrusted_items='?'
 	fi
-	# Keep the uninstall inventory strictly limited to Homebrew records.
-	if [[ $ACTION == install && $installed_cask != '?' ]] && chatgpt_app_path >/dev/null; then
-		installed_cask+=$'\nchatgpt'
-	fi
+	collect_external_packages "${BASE_BREW_ITEMS[@]}" "${CLAUDE_BREW_ITEMS[@]}" "${CHATGPT_BREW_ITEMS[@]}"
 	local options=("${APP_LABELS[@]}")
 	local short=("CLI tools and apps" "Claude Code and shell" "ChatGPT and Codex CLI")
 	local descriptions=("Common CLI tools and applications" "Claude Code and shell integrations" "ChatGPT desktop app and Codex CLI")
-	local grid_ids grid_names grid_marks grid_colors edit_ids edit_formula_count formula_count
-	local key i checked style pointer count desc
+	local grid_ids grid_names grid_marks grid_colors grid_reason edit_ids edit_formula_count formula_count
+	local key i checked style pointer count desc trust_count
 
 	MENU_BACK=0
 	MENU_QUIT=0
 
 	while true; do
 		begin_frame
+		# Leave room for External and Protected labels.
+		if [[ $ACTION == uninstall || $external_items != , ]]; then
+			GRID_COLS=1
+			if ((BODY_WIDTH >= 76)); then GRID_COLS=2; fi
+		fi
 		print_component_header Apps
 		print_package_legend
+		if [[ $untrusted_items == '?' ]]; then
+			print_status_legend "$C_WARN" "Trust check failed. Skipping ? items."
+		fi
 		if ((FRAME_ROWS >= 23)); then frame_printf "\n"; fi
 		mark_header
 		for ((i = 0; i < ${#options[@]}; i++)); do
@@ -675,12 +731,17 @@ menu_apps_multi() {
 			desc=${descriptions[i]}
 			if ((BODY_WIDTH < 68)); then desc=${short[i]}; fi
 			if ((BODY_WIDTH < 54)); then desc=""; fi
+			if ((trust_count)); then
+				desc="$trust_count need trust"
+				if ((trust_count == 1)); then desc="1 needs trust"; fi
+				if ((BODY_WIDTH < 46)); then desc="! $trust_count"; fi
+			fi
 			if [[ $checked == "[ ]" ]]; then
 				frame_printf ' %b%s%b\n' "$C_DIM" "$desc" "$C_RESET"
 				continue
 			fi
 			count="${module_count[i]}/${module_total[i]} selected"
-			if ((BODY_WIDTH < 32)); then count=${count% selected}; fi
+			if ((BODY_WIDTH < 32 || (trust_count && BODY_WIDTH < 36))); then count=${count% selected}; fi
 			frame_printf " %b%-*s%b%b%s%b\n" "$C_DIM" "$((BODY_WIDTH - 17 - ${#count}))" "$desc" "$C_RESET" "$C_ACCENT" "$count" "$C_RESET"
 			print_package_grid "$i"
 		done
@@ -715,7 +776,7 @@ menu_apps_multi() {
 			esac
 			;;
 		p|P)
-			if ((module_total[idx])); then
+			if ((${#edit_ids[@]})); then
 				case $idx in
 				0) APP_BASE=1 ;;
 				1) APP_CLAUDE=1 ;;
@@ -896,6 +957,11 @@ preview_cell() {
 print_preview_packages() {
 	local enabled=("$APP_BASE" "$APP_CLAUDE" "$APP_CHATGPT")
 	local module item name kind symbol color package_mark package_color col
+	local GRID_COLS=$GRID_COLS
+	if [[ $ACTION == install && $external_items != , ]]; then
+		GRID_COLS=1
+		if ((BODY_WIDTH >= 76)); then GRID_COLS=2; fi
+	fi
 	local items seen=, total=0 shared=0 spacing="\n"
 	for module in 0 1 2; do
 		((enabled[module] && module_count[module])) || continue
@@ -941,6 +1007,7 @@ print_preview_packages() {
 				package_status "$kind" "$name"
 				case $package_mark in
 				●) symbol='✓' color=$C_DIM ;;
+				◐) symbol='✓' color=$C_DIM name+=" (External)" ;;
 				○) symbol='+' color=$C_OK ;;
 				*) symbol='?' color=$C_WARN ;;
 				esac

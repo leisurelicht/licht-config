@@ -147,7 +147,8 @@ parse_flags() {
 }
 
 uninstall_brew_items() {
-	local module=$1 mode=$2 item
+	local module=$1 mode=$2 item installed
+	unset formula_inventory cask_inventory
 	shift 2
 	for item in "$@"; do
 		parse_brew_item "$item" || fail "Invalid $module brew item format: $item"
@@ -157,6 +158,12 @@ uninstall_brew_items() {
 			log_info "Keep shared ${BREW_ITEM_NAME/rtk/RTK}"
 			continue
 		fi
+		installed=0
+		if brew_inventory_contains "$BREW_ITEM_TYPE" "$BREW_ITEM_NAME"; then
+			installed=1
+		elif [[ $? == 2 ]]; then
+			fail "Cannot verify Homebrew installation status for $BREW_ITEM_NAME"
+		fi
 		if [[ $module == claude && $BREW_ITEM_NAME == dippy ]]; then
 			python3 "$script_dir/lib/hooks.py" uninstall dippy || {
 				if [[ $? == 10 ]]; then continue; fi
@@ -164,7 +171,7 @@ uninstall_brew_items() {
 			}
 		fi
 
-		if brew list "--$BREW_ITEM_TYPE" "$BREW_ITEM_NAME" >/dev/null 2>&1; then
+		if ((installed)); then
 			log_step "Uninstall brew $BREW_ITEM_TYPE [ $BREW_ITEM_NAME ]"
 			if [[ $BREW_ITEM_TYPE == formula ]]; then
 				brew uninstall "$BREW_ITEM_NAME" || fail "Cannot uninstall $BREW_ITEM_NAME"

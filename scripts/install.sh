@@ -8,6 +8,8 @@ script_dir=$(
 source "${script_dir}/lib/log.sh"
 # shellcheck source=lib/chatgpt.sh
 source "${script_dir}/lib/chatgpt.sh"
+# shellcheck source=lib/environment.sh
+source "$script_dir/lib/environment.sh" || exit 1
 
 repo_root=$(
 	cd "${script_dir}/.." || exit
@@ -70,7 +72,7 @@ ensure_dir_exists() {
 }
 
 ensure_brew_formula() {
-	local formula_name=$1 tap_name=${2:-}
+	local formula_name=$1 tap_name=${2:-} item path_found
 
 	if ! has brew && [[ ${DRY_RUN} -eq 0 ]]; then
 		fail "[ brew ] is not installed."
@@ -80,6 +82,14 @@ ensure_brew_formula() {
 		log_ok "[ ${formula_name} ] has been installed."
 		return 0
 	fi
+	# Environment can request the same Base dependency during an All install.
+	for item in "${BASE_BREW_ITEMS[@]}"; do
+		[[ $item: == "formula:$formula_name:"* ]] || continue
+		if path_found=$(external_package_path formula "$formula_name"); then
+			log_ok "Keeping existing $path_found (External)"
+			return 0
+		fi
+	done
 	if [[ -n $tap_name ]]; then
 		ensure_brew_tap "$tap_name" "$formula_name" || return 1
 		log_step "Trusting formula $tap_name/$formula_name"
@@ -353,6 +363,9 @@ ensure_homebrew() {
 }
 
 install_on_mac() {
+	local BASE_BREW_ITEMS
+	# shellcheck source=../apps/base_lists.sh
+	source "$repo_root/apps/base_lists.sh" || exit 1
 	ensure_homebrew
 	if ((zsh + tmux + vim + neovim > 0)); then
 		ensure_brew_formula git

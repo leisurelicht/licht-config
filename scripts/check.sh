@@ -67,21 +67,32 @@ check_launcher_choices() (
 		"$repo_root/launcher.sh" >launcher.sh
 	cat >>launcher.sh <<'LAUNCH'
 uname() { echo "${MOCK_OS:-Darwin}"; }
+# Probe only fixture executables, independent of the host PATH.
+type() { PATH="$HOME/bin" builtin type "$@"; }
 brew() {
 	echo "$*" >>queries
 	case ${BREW_STATE:-mixed} in
 	empty) return 0 ;;
 	protected) printf 'rtk\nim-select\n'; return 0 ;;
 	unknown) return 1 ;;
-	repair)
+	readonly)
+		case "$*" in
+		"list --formula -1") printf 'rtk\nim-select\ndippy\n' ;;
+		"list --cask -1") printf 'codex\n' ;;
+		esac
+		return 0 ;;
+	repair|trust_error)
 		case "$*" in
 		"list --formula -1") printf 'im-select\ndippy\nrtk\n' ;;
 		"list --cask -1") printf 'codeisland\nquickrecorder\nbrowserino\nclaude-code\n' ;;
-		untrust) printf 'Untrusted formulae:\n  daipeihust/tap/im-select\n  ldayton/dippy/dippy\nUntrusted casks:\n  wxtsky/tap/codeisland\n  lihaoyun6/tap/quickrecorder\n  other/tap/browserino\n' ;;
+		untrust)
+			[[ $BREW_STATE != trust_error ]] || return 1
+			printf 'Untrusted formulae:\n  daipeihust/tap/im-select\n  ldayton/dippy/dippy\nUntrusted casks:\n  wxtsky/tap/codeisland\n  lihaoyun6/tap/quickrecorder\n  other/tap/browserino\n' ;;
 		esac
 		return 0 ;;
 	esac
 	case "$*" in
+	untrust) return 0 ;;
 	"list --formula -1") printf 'mycli\nother-git\ndippy\n' ;;
 	"list --cask -1") printf 'google-chrome\nchatgpt\n' ;;
 	*) return 1 ;;
@@ -93,7 +104,7 @@ LAUNCH
 	defaults=$'./scripts/install.sh --conf zsh\n./scripts/install.sh --conf tmux\n./scripts/install.sh --conf vim\n./scripts/install.sh --conf neovim\n./scripts/install.sh --conf ghostty'
 	[[ $(COLUMNS=102 LINES=36 BREW_STATE=empty bash launcher.sh <<< $'\n\n\n') == $'./scripts/install.sh --apps base all\n'"$defaults" ]] || fail "Wrong Launcher defaults"
 	grep -q 'Environment  ·  5' summary && grep -q '+.* Zsh .* Tmux .* Vim' summary && grep -q '+.* Neovim .* Ghostty' summary || fail "Missing environment names in mixed preview"
-	if grep -Eq 'claude-code|chatgpt|rtk \(shared\)|/3 selected' screen; then fail "Inactive module grids should be collapsed"; fi
+	if grep -Eq 'claude-code|chatgpt|rtk|/3 selected' screen; then fail "Inactive module grids should be collapsed"; fi
 	# Tall screens add space between modules, never between a label and its description.
 	grep -q '] Claude .*Claude Code and shell integrations' screen || fail "Wrapped Claude description"
 	grep -q '] ChatGPT .*ChatGPT desktop app and Codex CLI' screen || fail "Wrapped ChatGPT description"
@@ -135,7 +146,12 @@ LAUNCH
 	[[ $(BREW_STATE=repair bash launcher.sh <<< $'\nj\n jpl \n\nq') == '' ]] || fail "Could not deselect Dippy trust"
 	picks=$(BREW_STATE=repair bash launcher.sh <<< $'\nj\n')
 	[[ $picks != *dippy* && $picks == *'brew trust --cask lihaoyun6/tap/quickrecorder'* ]] || fail "Wrong default trust selection"
+	grep -q '] Base .*3 need trust' screen && grep -q '] Claude .*1 needs trust' screen || fail "Missing module trust counts"
+	picks=$(BREW_STATE=trust_error bash launcher.sh <<< $'\nj\np a\n')
+	grep -q 'Trust check failed' screen && grep -q '?.* quickrecorder' screen || fail "Missing trust warning"
+	[[ $picks == *google-chrome* && $picks != *quickrecorder* && $picks != *im-select* && $picks != *'brew trust'* ]] || fail "Selected unknown trust status"
 	picks=$(BREW_STATE=repair bash launcher.sh <<< $'\nj\nb')
+	grep -q '] Base .*1 needs trust' screen || fail "Unfiltered trust count"
 	[[ $picks == *'brew trust --formula daipeihust/tap/im-select'* && $picks != *'trust --cask'* ]] || fail "Formula filter leaked cask trust"
 	[[ $(BREW_STATE=repair bash launcher.sh <<< $'j\nj\npa\n') == './scripts/uninstall.sh --apps base all cask:browserino,cask:codeisland,cask:quickrecorder' ]] || fail "Uninstall changed trust"
 	[[ $(BREW_STATE=unknown bash launcher.sh <<< $'\n\n\n') == "$defaults" ]] || fail "Unknown status should skip Base and allow Environment"
@@ -165,16 +181,45 @@ LAUNCH
 	for state in empty protected unknown; do
 		[[ $(BREW_STATE=$state bash launcher.sh <<< $'j\nj\npjq') == '' ]] || fail "Unexpected uninstall with $state inventory"
 		grep -q '0/0 selected' screen || fail "Expected empty $state inventory"
-		if grep -Eq 'im-select|rtk' screen; then fail "Launcher offered a shared formula for removal"; fi
+		if [[ $state == protected ]]; then
+			grep -Fq 'im-select (Protected)' screen || fail "Missing shared im-select"
+			if grep -q rtk screen; then fail "RTK listed in Base uninstall"; fi
+		elif grep -Eq 'im-select|rtk' screen; then
+			fail "Unconfirmed formulas shown"
+		fi
 	done
 
 	mock_chatgpt_app "$LICHT_APPLICATIONS_DIR"
 	[[ $(BREW_STATE=empty bash launcher.sh <<< $'\nj\n jj ') == './scripts/install.sh --apps chatgpt all cask:codex,formula:rtk' ]] || fail "Preselected standalone ChatGPT"
-	grep -q '●.* chatgpt ' screen || fail "Missing standalone ChatGPT status"
+	grep -q '\[ \].*chatgpt (External)' screen || fail "Missing standalone ChatGPT status"
 	BREW_STATE=empty bash launcher.sh <<< $'\nj\n jjpl \n' >/dev/null
-	grep -q '✓.* chatgpt' summary || fail "Preview missed standalone ChatGPT"
+	grep -q '✓.* chatgpt (External)' summary || fail "Preview missed standalone ChatGPT"
 	BREW_STATE=empty bash launcher.sh <<< $'j\nj\njj q' >/dev/null
-	if grep -q '●.* chatgpt ' screen; then fail "Offered standalone ChatGPT for removal"; fi
+	grep -q '\[-\].*chatgpt (External)' screen || fail "Missing read-only standalone ChatGPT"
+	[[ $(bash launcher.sh <<< $'j\nj\njjpa\n') == './scripts/uninstall.sh --apps chatgpt all cask:chatgpt' ]] || fail "Standalone probe masked a Homebrew record"
+	mkdir -p bin
+	touch bin/claude
+	chmod +x bin/claude
+	mock_chatgpt_app "$HOME/Applications"
+	mv Applications/ChatGPT.app "Applications/Google Chrome.app"
+	touch bin/uv bin/im-select bin/codex
+	chmod +x bin/uv bin/im-select bin/codex
+	picks=$(BREW_STATE=empty LINES=70 bash launcher.sh <<< $'\nj\nj j ')
+	for label in google-chrome claude-code chatgpt uv im-select codex; do
+		grep -q "\[ \].*$label (External)" screen || fail "Missing external $label"
+		[[ $picks != *":$label"* ]] || fail "Preselected external $label"
+	done
+	[[ $picks == *formula:mycli* && $picks == *formula:dippy* && $picks == *formula:rtk* ]] || fail "External items hid missing packages"
+	BREW_STATE=repair bash launcher.sh <<< $'\nj\n' >/dev/null
+	grep -q 'trust --formula daipeihust/tap/im-select' details || fail "External probe masked trust repair"
+	[[ $(BREW_STATE=readonly bash launcher.sh <<< $'j\nj\np a\njpa\njpa\n') == $'./scripts/uninstall.sh --apps claude all formula:dippy\n./scripts/uninstall.sh --apps chatgpt all cask:codex' ]] || fail "Select all included read-only items"
+	for label in 'google-chrome (External)' 'claude-code (External)' 'chatgpt (External)' 'im-select (Protected)' 'rtk (Protected)'; do
+		grep -Fq "$label" screen || fail "Missing read-only label $label"
+	done
+	grep -q 'ChatGPT .*1/1 selected' screen || fail "Read-only items counted as removable"
+	if grep -Eq 'rtk|google-chrome|im-select|claude-code|cask:chatgpt' details; then fail "Read-only items leaked into preview"; fi
+	[[ $(BREW_STATE=readonly COLUMNS=40 bash launcher.sh <<< $'j\nj\njjpl l \n\nq') == '' ]] || fail "Space selected a read-only item"
+	[[ $(BREW_STATE=readonly bash launcher.sh <<< $'j\nj\njjpaa\n\nq') == '' ]] || fail "Read-only rows prevented clearing all"
 
 	[[ $(bash launcher.sh <<< $'j\njj\nj k q') == "" ]] || fail "Empty uninstall generated commands"
 	grep -q 'No managed configurations' screen || fail "Missing empty uninstall message"
@@ -219,15 +264,18 @@ check_modules() {
 	if FAIL_TRUST=1 scripts/install.sh --apps base formula formula:im-select >out 2>&1; then fail "Ignored Base im-select trust failure"; fi
 	grep -q 'im-select (trust): Error: trust failed' out && [[ ! -e im-select-installed ]] || fail "Base installed im-select without trust"
 	rm calls
+	mv rtk mock-rtk
 	scripts/install.sh --apps base >out
+	mv mock-rtk rtk
 	if grep -Eq 'claude|chatgpt|dippy|ghostty|^rtk init' calls; then fail "Base included an optional component"; fi
-	grep -q '^install rtk$' calls || fail "Base missed shared RTK"
+	if grep -qx 'install rtk' calls; then fail "Base installed RTK"; fi
+	if scripts/install.sh --apps base all formula:rtk >out 2>&1; then fail "Base accepted RTK"; fi
 	[[ -e im-select-installed ]] || fail "Base missed im-select"
 	scripts/install.sh --conf vim >out
 	scripts/install.sh --apps base formula formula:im-select >out
 	[[ $(grep -E '^(tap daipeihust/tap|trust .*im-select|install im-select)$' calls) == $'tap daipeihust/tap\ntrust --formula daipeihust/tap/im-select\ninstall im-select' ]] ||
 		fail "Base and Vim should trust and install im-select only once"
-	local action
+	local action module
 	for action in install uninstall; do
 		if "scripts/$action.sh" --apps brew all >out 2>&1; then fail "$action accepted obsolete brew module"; fi
 		grep -q 'Unknown apps parameter: brew' out || fail "Unexpected $action diagnostic"
@@ -315,7 +363,12 @@ check_modules() {
 	mv .codex/.unmanaged-hooks .codex/hooks.json
 	rm calls
 
+	mv rtk mock-rtk
 	scripts/install.sh --apps all formula >out
+	[[ $(grep -cx 'install rtk' calls) == 1 ]] || fail "Assistants should install RTK once"
+	for module in claude chatgpt; do
+		if scripts/uninstall.sh --apps "$module" all formula:rtk >out 2>&1; then fail "$module accepted RTK removal"; fi
+	done
 	grep -q '^install --cask claude-code$' calls && grep -q '^install --cask chatgpt$' calls || fail "Base filter affected assistants"
 	if grep -Eq 'google-chrome|ghostty' calls; then fail "Apps included unwanted casks"; fi
 	grep -q 'rtk hook claude' .claude/settings.json && grep -q 'rtk hook codex' .codex/hooks.json || fail "Missing RTK integration"
@@ -637,13 +690,19 @@ MOCK
 #!/bin/bash
 case "$*" in
 	untrust)
+		[[ -z ${FAIL_UNTRUST:-} ]] || exit 1
 		if [[ -f untrusted ]]; then cat untrusted; fi
 		exit 0 ;;
 	"list --cask -1")
+		[[ -z ${FAIL_INVENTORY:-} ]] || exit 1
+		for name in google-chrome codex chatgpt ghostty; do
+			[[ ! -f $name-installed ]] || echo "$name"
+		done
 		[[ ! -f quickrecorder-installed ]] || echo quickrecorder
 		[[ ! -f codeisland-installed ]] || echo codeisland
 		exit 0 ;;
 	"list --formula -1")
+		[[ ! -f wget-installed ]] || echo wget
 		[[ ! -f im-select-installed ]] || echo im-select
 		[[ ! -f installed ]] || echo dippy
 		exit 0 ;;
@@ -682,10 +741,14 @@ case "$*" in
 	"list --cask google-chrome"|"list --cask codex"|"list --cask chatgpt") test -f "$3-installed"; exit $? ;;
 	"install --cask google-chrome"|"install --cask codex"|"install --cask chatgpt") touch "$3-installed" ;;
 	"uninstall --cask google-chrome"|"uninstall --cask codex"|"uninstall --cask chatgpt") rm -f "$3-installed" ;;
+	"uninstall --cask quickrecorder")
+		[[ -z ${FAIL_REMOVE:-} ]] || exit 1
+		rm -f quickrecorder-installed ;;
 	"uninstall --cask ghostty") rm -f ghostty-installed ;;
 	"list --formula wget") test -f wget-installed; exit $? ;;
 	"uninstall wget") rm -f wget-installed ;;
 	"list --formula dippy") test -f installed; exit $? ;;
+	"install rtk") mv mock-rtk rtk || exit 1 ;;
 	"install dippy") touch installed ;;
 	"uninstall dippy") rm -f installed ;;
 	"list --formula present") exit 0 ;;
@@ -700,6 +763,19 @@ MOCK
 	cp vim zsh
 	chmod +x brew rtk uname curl vim zsh
 	export SHELL=/bin/zsh XDG_DATA_HOME="$scratch/data"
+	# An explicit selection must keep independent apps and CLI binaries too.
+	mock_chatgpt_app "$LICHT_APPLICATIONS_DIR"
+	mv "$LICHT_APPLICATIONS_DIR/ChatGPT.app" "$LICHT_APPLICATIONS_DIR/QuickRecorder.app"
+	for name in im-select codex claude uv; do cp vim "$name"; done
+	scripts/install.sh --apps base all formula:im-select,cask:quickrecorder,formula:uv >out
+	scripts/install.sh --apps claude all cask:claude-code >>out
+	scripts/install.sh --apps chatgpt all cask:codex >>out
+	[[ $(grep -c '(External)' out) == 5 && ! -s calls ]] || fail "Reinstalled or trusted an external package"
+	scripts/install.sh --dry-run --conf vim >out
+	grep -Fq "Keeping existing $HOME/im-select (External)" out || fail "Editor missed external im-select"
+	if grep -Eq 'brew (install|trust).*im-select' out; then fail "Editor would reinstall external im-select"; fi
+	mv "$LICHT_APPLICATIONS_DIR/QuickRecorder.app" saved-recorder
+	rm im-select codex claude uv
 	scripts/brew.sh cask base >out
 	[[ $(grep -E '^(trust|install) --cask .*browserino$' calls) == $'trust --cask alexstrnik/browserino/browserino\ninstall --cask browserino' ]] ||
 		fail "Expected Browserino cask trust before install"
@@ -734,10 +810,21 @@ MOCK
 	rm calls
 	if FAIL_TRUST=1 scripts/install.sh --apps base all cask:quickrecorder >out 2>&1; then fail "Ignored QuickRecorder trust failure"; fi
 	grep -q 'quickrecorder (trust): Error: trust failed' out && [[ ! -s calls ]] || fail "Retried installation after failed trust"
+	if FAIL_UNTRUST=1 scripts/install.sh --apps claude all formula:dippy >out 2>&1; then fail "Ignored unknown Dippy trust"; fi
+	grep -q 'Cannot verify Homebrew trust status' out && [[ ! -e .claude && ! -s calls ]] || fail "Unknown trust changed Dippy"
+	if FAIL_UNTRUST=1 scripts/install.sh --apps base all cask:quickrecorder,cask:masscode >out 2>&1; then fail "Ignored trust lookup failure"; fi
+	[[ $(grep -E '^(install|trust|tap) ' calls) == 'install --cask masscode' ]] || fail "Trust lookup blocked unrelated packages"
+	: >calls
 	rm untrusted
 	scripts/install.sh --apps base all cask:quickrecorder >out
 	[[ ! -s calls ]] || fail "Reinstalled or retrusted QuickRecorder"
-	rm quickrecorder-installed im-select-installed installed codeisland-installed
+	if FAIL_INVENTORY=1 scripts/uninstall.sh --apps base all cask:quickrecorder >out 2>&1; then fail "Ignored inventory failure"; fi
+	grep -q 'Cannot verify Homebrew installation status' out && [[ -e quickrecorder-installed ]] || fail "Unsafe removal"
+	if FAIL_REMOVE=1 scripts/uninstall.sh --apps base all cask:quickrecorder >out 2>&1; then fail "Ignored removal failure"; fi
+	grep -q 'Cannot uninstall quickrecorder' out || fail "Missing removal diagnostic"
+	scripts/uninstall.sh --apps base all cask:quickrecorder >out
+	[[ ! -e quickrecorder-installed && $(cat calls) == 'uninstall --cask quickrecorder' ]] || fail "Wrong QuickRecorder removal"
+	rm calls im-select-installed installed codeisland-installed
 	check_modules
 	log_step "Dippy hook lifecycle in temporary HOME"
 	local settings="$HOME/.claude/settings.json"
@@ -777,7 +864,7 @@ MOCK
 	if scripts/for_claude.sh >out 2>&1; then fail "Accepted invalid JSON"; fi
 	[[ $(cat "$settings") == '{bad' ]] || fail "Changed invalid JSON"
 	rm -f calls
-	echo 'BASE_BREW_ITEMS=("cask:failed-cask:alexstrnik/failed-cask" "formula:present" "formula:failed-formula" "formula:tool:bad/source" "formula:rtk:::false;;echo later" "formula:last")' >apps/base_lists.sh
+	echo 'BASE_BREW_ITEMS=("cask:failed-cask:alexstrnik/failed-cask" "formula:present" "formula:failed-formula" "formula:tool:bad/source" "formula:mock-post:::false;;echo later" "formula:mock-last")' >apps/base_lists.sh
 	echo 'CLAUDE_BREW_ITEMS=("formula:broken" "cask:failed-claude" "formula:next")' >apps/claude_lists.sh
 
 	scripts/install.sh --dry-run --apps all >out 2>&1 || fail "Dry run failed"
@@ -795,7 +882,7 @@ LAUNCH
 	bash launcher.sh >out 2>&1 <<< "" || result=$?
 	[[ $result == 1 ]] || fail "Expected launcher exit 1, got $result"
 	grep -q 'success=1 failed=2' out || fail "Wrong command summary"
-	grep -q '^later$' out && grep -q '^install last$' calls && grep -q '^install next$' calls || fail "Skipped remaining installs"
+	grep -q '^later$' out && grep -q '^install mock-last$' calls && grep -q '^install next$' calls || fail "Skipped remaining installs"
 	if grep -Eq '^install (present|tool)$' calls; then fail "Installed a skipped item"; fi
 	[[ $(grep -c '^Failed items and reasons:' out) == 1 ]] || fail "Duplicate launcher report"
 	[[ $(grep -c '^  - ' out) == 6 ]] || fail "Unexpected number of failure entries"
@@ -804,7 +891,7 @@ LAUNCH
 		$summary == *"failed-formula (formula): Error: formula unavailable"* &&
 		$summary == *"failed-claude (Claude cask): Error: download failed"* &&
 		$summary == *"tool (tap bad/source): fatal: tap unavailable"* &&
-		$summary == *"rtk (post-install: false)"* &&
+		$summary == *"mock-post (post-install: false)"* &&
 		$summary == *"broken (Claude formula): Command failed (exit 4)"* ]] || fail "Incomplete summary: $summary"
 	result=0
 	scripts/install.sh --apps all >out 2>&1 || result=$?

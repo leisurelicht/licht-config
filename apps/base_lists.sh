@@ -27,7 +27,6 @@ BASE_BREW_ITEMS=(
 	"formula:bottom"
 	"formula:nmap"
 	"formula:uv"
-	"formula:rtk"
 )
 # The im-select formula only ships macOS binaries.
 if [[ $(uname -s) == Darwin ]]; then

@@ -216,41 +216,37 @@ for item in "${BREW_ITEMS[@]}"; do
 	target="$BREW_ITEM_TAP/$BREW_ITEM_NAME"
 	installed=0
 	if managed_brew_target "$BREW_ITEM_TYPE" "$target"; then
-		# Named lookups can reject untrusted casks, even installed ones.
-		if [[ $BREW_ITEM_TYPE == formula ]]; then
-			if [[ -z ${formula_inventory+x} ]]; then
-				formula_inventory=$(brew list --formula -1 2>/dev/null) || formula_inventory='?'
-			fi
-			inventory=$formula_inventory
-		else
-			if [[ -z ${cask_inventory+x} ]]; then
-				cask_inventory=$(brew list --cask -1 2>/dev/null) || cask_inventory='?'
-			fi
-			inventory=$cask_inventory
-		fi
-		if [[ $inventory == '?' ]]; then
+		if brew_inventory_contains "$BREW_ITEM_TYPE" "$BREW_ITEM_NAME"; then
+			installed=1
+		elif [[ $? == 2 ]]; then
 			record_failure "$BREW_ITEM_NAME (inventory)" "Cannot verify Homebrew installation status"
 			continue
 		fi
-		if [[ $'\n'$inventory$'\n' == *$'\n'"$BREW_ITEM_NAME"$'\n'* ]]; then installed=1; fi
 	elif is_item_installed "$BREW_ITEM_TYPE" "$BREW_ITEM_NAME"; then
 		installed=1
 	fi
 	if ((installed)); then
-		if [[ -n $BREW_ITEM_TAP && -z ${untrusted_items+x} ]]; then
-			untrusted_items=$(brew_untrusted_items) || untrusted_items=""
-		fi
-		if [[ -n $BREW_ITEM_TAP ]] && brew_item_needs_trust "$BREW_ITEM_TYPE" "$target"; then
-			trust_package || :
-			continue
+		if managed_brew_target "$BREW_ITEM_TYPE" "$target"; then
+			if [[ -z ${untrusted_items+x} ]]; then
+				untrusted_items=$(brew_untrusted_items) || untrusted_items='?'
+			fi
+			if [[ $untrusted_items == '?' ]]; then
+				record_failure "$BREW_ITEM_NAME (trust)" "Cannot verify Homebrew trust status"
+				continue
+			fi
+			if brew_item_needs_trust "$BREW_ITEM_TYPE" "$target"; then
+				trust_package || :
+				continue
+			fi
 		fi
 		log_ok "${BREW_ITEM_NAME} already installed"
 		configure_hook "$BREW_ITEM_NAME" || :
 		continue
 	fi
 
-	if [[ $module:$BREW_ITEM_TYPE:$BREW_ITEM_NAME == chatgpt:cask:chatgpt ]] && app_path=$(chatgpt_app_path); then
-		log_ok "Keeping existing $app_path (outside Homebrew)"
+	if app_path=$(external_package_path "$BREW_ITEM_TYPE" "$BREW_ITEM_NAME"); then
+		log_ok "Keeping existing $app_path (External)"
+		configure_hook "$BREW_ITEM_NAME" || :
 		continue
 	fi
 
