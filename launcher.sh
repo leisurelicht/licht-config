@@ -21,9 +21,12 @@ Usage:
   ./launcher.sh
 
 Interactive TUI launcher for install/uninstall workflows.
+Apps: base, claude, codex
+Environment: zsh, tmux, vim, neovim, ghostty
 Keys:
   Up/Down or j/k: move
   Space: toggle (multi-select)
+  b: cycle Base mode (all, formula, cask)
   Left: back
   Right: next
   Enter: continue/confirm
@@ -50,15 +53,19 @@ C_OK='\033[38;5;120m'
 STEP=1
 ACTION=""
 SCOPE=""
-BREW_MODE="all"
-APP_BREW=1
-APP_CLAUDE=0
-CFG_ZSH=1
-CFG_TMUX=1
-CFG_VIM=1
-CFG_NEOVIM=0
-CFG_GHOSTTY=1
-CFG_CODEX=1
+
+reset_components() {
+	BASE_MODE="all"
+	APP_BASE=1
+	APP_CLAUDE=0
+	APP_CODEX=0
+	CFG_ZSH=1
+	CFG_TMUX=1
+	CFG_VIM=1
+	CFG_NEOVIM=0
+	CFG_GHOSTTY=0
+}
+reset_components
 
 MENU_RESULT=0
 MENU_BACK=0
@@ -258,8 +265,8 @@ menu_single() {
 
 menu_apps_multi() {
 	local idx=0
-	local options=("brew" "claude")
-	local desc=("install packages/casks" "install claude helper")
+	local options=("base" "claude" "codex")
+	local desc=("Common CLI tools and applications" "Claude Code, Dippy Bash hook and RTK" "Codex CLI, app, RTK and personal configs")
 	local key i checked
 
 	MENU_BACK=0
@@ -272,20 +279,21 @@ menu_apps_multi() {
 
 		for ((i = 0; i < ${#options[@]}; i++)); do
 			checked="[ ]"
-			if [[ ${i} -eq 0 && ${APP_BREW} -eq 1 ]]; then checked="[x]"; fi
+			if [[ ${i} -eq 0 && ${APP_BASE} -eq 1 ]]; then checked="[x]"; fi
 			if [[ ${i} -eq 1 && ${APP_CLAUDE} -eq 1 ]]; then checked="[x]"; fi
+			if [[ ${i} -eq 2 && ${APP_CODEX} -eq 1 ]]; then checked="[x]"; fi
 			if [[ ${idx} -eq ${i} ]]; then
-				printf "  %b>%b %s %b%-8s%b %s\n" "${C_ACCENT}" "${C_RESET}" "${checked}" "${C_TITLE}" "${options[i]}" "${C_RESET}" "${desc[i]}"
+				printf "  %b>%b %s %b%-12s%b %s\n" "${C_ACCENT}" "${C_RESET}" "${checked}" "${C_TITLE}" "${options[i]}" "${C_RESET}" "${desc[i]}"
 			else
-				printf "    %s %-8s %s\n" "${checked}" "${options[i]}" "${desc[i]}"
+				printf "    %s %-12s %s\n" "${checked}" "${options[i]}" "${desc[i]}"
 			fi
 		done
 
-		if [[ ${APP_BREW} -eq 1 ]]; then
+		if [[ ${APP_BASE} -eq 1 ]]; then
 			mode_all="all"
 			mode_formula="formula"
 			mode_cask="cask"
-			case "${BREW_MODE}" in
+			case "${BASE_MODE}" in
 			all)
 				mode_all=$(printf "%b[%s]%b" "${C_ACCENT}" " all " "${C_RESET}")
 				;;
@@ -296,7 +304,7 @@ menu_apps_multi() {
 				mode_cask=$(printf "%b[%s]%b" "${C_ACCENT}" " cask " "${C_RESET}")
 				;;
 			esac
-			printf "\n  Brew mode  %s  %s  %s   ·   press %b%s%b\n" \
+			printf "\n  Base mode  %s  %s  %s   ·   press %b%s%b\n" \
 				"${mode_all}" "${mode_formula}" "${mode_cask}" "${C_TITLE}" "b" "${C_RESET}"
 		fi
 
@@ -310,25 +318,25 @@ menu_apps_multi() {
 			idx=$((idx + 1)); if [[ ${idx} -ge ${#options[@]} ]]; then idx=0; fi
 			;;
 		" ")
-			if [[ ${idx} -eq 0 ]]; then
-				if [[ ${APP_BREW} -eq 1 ]]; then APP_BREW=0; else APP_BREW=1; fi
-			else
-				if [[ ${APP_CLAUDE} -eq 1 ]]; then APP_CLAUDE=0; else APP_CLAUDE=1; fi
-			fi
+			case ${idx} in
+			0) APP_BASE=$((1 - APP_BASE)) ;;
+			1) APP_CLAUDE=$((1 - APP_CLAUDE)) ;;
+			2) APP_CODEX=$((1 - APP_CODEX)) ;;
+			esac
 			;;
 		b|B)
-			if [[ ${APP_BREW} -eq 1 ]]; then
-				if [[ "${BREW_MODE}" == "all" ]]; then
-					BREW_MODE="formula"
-				elif [[ "${BREW_MODE}" == "formula" ]]; then
-					BREW_MODE="cask"
+			if [[ ${APP_BASE} -eq 1 ]]; then
+				if [[ "${BASE_MODE}" == "all" ]]; then
+					BASE_MODE="formula"
+				elif [[ "${BASE_MODE}" == "formula" ]]; then
+					BASE_MODE="cask"
 				else
-					BREW_MODE="all"
+					BASE_MODE="all"
 				fi
 			fi
 			;;
 		""|$'\n'|$'\r')
-			if [[ ${APP_BREW} -eq 0 && ${APP_CLAUDE} -eq 0 ]]; then
+			if ((APP_BASE + APP_CLAUDE + APP_CODEX == 0)); then
 				continue
 			fi
 			return 0
@@ -338,7 +346,7 @@ menu_apps_multi() {
 			return 0
 			;;
 		$'\x1b[C')
-			if [[ ${APP_BREW} -eq 0 && ${APP_CLAUDE} -eq 0 ]]; then
+			if ((APP_BASE + APP_CLAUDE + APP_CODEX == 0)); then
 				continue
 			fi
 			return 0
@@ -351,12 +359,12 @@ menu_apps_multi() {
 	done
 }
 
-menu_configs_multi() {
+menu_environment_multi() {
 	local idx=0
-	local options=("zsh" "tmux" "vim" "neovim" "ghostty" "codex")
+	local options=("zsh" "tmux" "vim" "neovim" "ghostty")
 	# Display home-relative paths without expanding the tilde.
 	# shellcheck disable=SC2088
-	local desc=("~/.zshrc and ~/.p10k.zsh" "~/.tmux.conf" "~/.vimrc" "~/.config/nvim" "~/.config/ghostty" "~/.codex and ~/.agents (personal files only)")
+	local desc=("~/.zshrc and ~/.p10k.zsh" "~/.tmux.conf" "~/.vimrc" "~/.config/nvim" "Ghostty app and ~/.config/ghostty")
 	local key i checked selected_total
 
 	MENU_BACK=0
@@ -365,7 +373,7 @@ menu_configs_multi() {
 	while true; do
 		clear_screen
 		print_banner
-		print_frame_header "$(action_label) 3/6" "Select Configs" 3
+		print_frame_header "$(action_label) 3/6" "Select Environment" 3
 
 		for ((i = 0; i < ${#options[@]}; i++)); do
 			checked="[ ]"
@@ -375,7 +383,6 @@ menu_configs_multi() {
 			2) [[ ${CFG_VIM} -eq 1 ]] && checked="[x]" ;;
 			3) [[ ${CFG_NEOVIM} -eq 1 ]] && checked="[x]" ;;
 			4) [[ ${CFG_GHOSTTY} -eq 1 ]] && checked="[x]" ;;
-			5) [[ ${CFG_CODEX} -eq 1 ]] && checked="[x]" ;;
 			esac
 			if [[ ${idx} -eq ${i} ]]; then
 				printf "  %b>%b %s %b%-8s%b %s\n" "${C_ACCENT}" "${C_RESET}" "${checked}" "${C_TITLE}" "${options[i]}" "${C_RESET}" "${desc[i]}"
@@ -384,7 +391,7 @@ menu_configs_multi() {
 			fi
 		done
 
-		selected_total=$((CFG_ZSH + CFG_TMUX + CFG_VIM + CFG_NEOVIM + CFG_GHOSTTY + CFG_CODEX))
+		selected_total=$((CFG_ZSH + CFG_TMUX + CFG_VIM + CFG_NEOVIM + CFG_GHOSTTY))
 		printf "\n  Selected: %b%s%b\n" "${C_ACCENT}" "${selected_total}" "${C_RESET}"
 
 		print_frame_footer "[←/→] Move  [↑/↓] Navigate  [Space] Toggle  [Enter] Confirm  [Q] Quit"
@@ -403,7 +410,6 @@ menu_configs_multi() {
 			2) if [[ ${CFG_VIM} -eq 1 ]]; then CFG_VIM=0; else CFG_VIM=1; fi ;;
 			3) if [[ ${CFG_NEOVIM} -eq 1 ]]; then CFG_NEOVIM=0; else CFG_NEOVIM=1; fi ;;
 			4) if [[ ${CFG_GHOSTTY} -eq 1 ]]; then CFG_GHOSTTY=0; else CFG_GHOSTTY=1; fi ;;
-			5) if [[ ${CFG_CODEX} -eq 1 ]]; then CFG_CODEX=0; else CFG_CODEX=1; fi ;;
 			esac
 			;;
 		""|$'\n'|$'\r')
@@ -430,59 +436,23 @@ menu_configs_multi() {
 	done
 }
 
-append_command() {
-	local cmd=$1
-	COMMANDS+=("${cmd}")
-}
-
 build_commands() {
+	local script="./scripts/${ACTION}.sh"
 	COMMANDS=()
 
 	if [[ "${SCOPE}" == "all" || "${SCOPE}" == "apps" ]]; then
-		if [[ ${APP_BREW} -eq 1 ]]; then
-			if [[ "${ACTION}" == "install" ]]; then
-				append_command "./scripts/install.sh --apps brew ${BREW_MODE}"
-			else
-				append_command "./scripts/uninstall.sh --apps brew ${BREW_MODE}"
-			fi
-		fi
-		if [[ ${APP_CLAUDE} -eq 1 ]]; then
-			if [[ "${ACTION}" == "install" ]]; then
-				append_command "./scripts/install.sh --apps claude"
-			else
-				append_command "./scripts/uninstall.sh --apps claude"
-			fi
-		fi
+		if [[ ${APP_BASE} -eq 1 ]]; then COMMANDS+=("$script --apps base ${BASE_MODE}"); fi
+		if [[ ${APP_CLAUDE} -eq 1 ]]; then COMMANDS+=("$script --apps claude"); fi
+		if [[ ${APP_CODEX} -eq 1 ]]; then COMMANDS+=("$script --apps codex"); fi
 	fi
 
+	# --conf all also includes Codex, which is selected separately under Apps.
 	if [[ "${SCOPE}" == "all" || "${SCOPE}" == "conf" ]]; then
-		local conf_selected=$((CFG_ZSH + CFG_TMUX + CFG_VIM + CFG_NEOVIM + CFG_GHOSTTY + CFG_CODEX))
-		if [[ ${conf_selected} -eq 6 ]]; then
-			if [[ "${ACTION}" == "install" ]]; then
-				append_command "./scripts/install.sh --conf all"
-			else
-				append_command "./scripts/uninstall.sh --conf all"
-			fi
-		else
-			if [[ ${CFG_ZSH} -eq 1 ]]; then
-				if [[ "${ACTION}" == "install" ]]; then append_command "./scripts/install.sh --conf zsh"; else append_command "./scripts/uninstall.sh --conf zsh"; fi
-			fi
-			if [[ ${CFG_TMUX} -eq 1 ]]; then
-				if [[ "${ACTION}" == "install" ]]; then append_command "./scripts/install.sh --conf tmux"; else append_command "./scripts/uninstall.sh --conf tmux"; fi
-			fi
-			if [[ ${CFG_VIM} -eq 1 ]]; then
-				if [[ "${ACTION}" == "install" ]]; then append_command "./scripts/install.sh --conf vim"; else append_command "./scripts/uninstall.sh --conf vim"; fi
-			fi
-			if [[ ${CFG_NEOVIM} -eq 1 ]]; then
-				if [[ "${ACTION}" == "install" ]]; then append_command "./scripts/install.sh --conf neovim"; else append_command "./scripts/uninstall.sh --conf neovim"; fi
-			fi
-			if [[ ${CFG_GHOSTTY} -eq 1 ]]; then
-				if [[ "${ACTION}" == "install" ]]; then append_command "./scripts/install.sh --conf ghostty"; else append_command "./scripts/uninstall.sh --conf ghostty"; fi
-			fi
-			if [[ ${CFG_CODEX} -eq 1 ]]; then
-				append_command "./scripts/${ACTION}.sh --conf codex"
-			fi
-		fi
+		if [[ ${CFG_ZSH} -eq 1 ]]; then COMMANDS+=("$script --conf zsh"); fi
+		if [[ ${CFG_TMUX} -eq 1 ]]; then COMMANDS+=("$script --conf tmux"); fi
+		if [[ ${CFG_VIM} -eq 1 ]]; then COMMANDS+=("$script --conf vim"); fi
+		if [[ ${CFG_NEOVIM} -eq 1 ]]; then COMMANDS+=("$script --conf neovim"); fi
+		if [[ ${CFG_GHOSTTY} -eq 1 ]]; then COMMANDS+=("$script --conf ghostty"); fi
 	fi
 }
 
@@ -496,14 +466,26 @@ print_preview() {
 		printf "  %b-%b %s\n" "${C_ACCENT}" "${C_RESET}" "${COMMANDS[i]}"
 	done
 
-	printf "\n  Managed path mapping:\n\n"
-	printf "  - configs/zsh/zshrc -> ~/.zshrc\n"
-	printf "  - configs/zsh/p10k.zsh -> ~/.p10k.zsh\n"
-	printf "  - configs/tmux/tmux.conf -> ~/.tmux.conf\n"
-	printf "  - configs/vi/vim/vimrc -> ~/.vimrc\n"
-	printf "  - configs/vi/nvim -> ~/.config/nvim\n"
-	printf "  - configs/ghostty -> ~/.config/ghostty\n"
-	printf "  - configs/codex -> personal files in ~/.codex and ~/.agents\n"
+	if [[ "$SCOPE" != apps || $APP_CLAUDE -eq 1 || $APP_CODEX -eq 1 ]]; then
+		printf "\n  Managed settings:\n\n"
+	fi
+	if [[ "$SCOPE" != conf ]]; then
+		if [[ $APP_CLAUDE -eq 1 ]]; then printf "  - Dippy and RTK Bash hooks in ~/.claude/settings.json\n"; fi
+		if [[ $APP_CODEX -eq 1 ]]; then
+			printf "  - configs/codex -> personal files in ~/.codex and ~/.agents\n"
+			printf "  - RTK Bash hook in ~/.codex/hooks.json\n"
+		fi
+	fi
+	if [[ "$SCOPE" != apps ]]; then
+		if [[ $CFG_ZSH -eq 1 ]]; then
+			printf "  - configs/zsh/zshrc -> ~/.zshrc\n"
+			printf "  - configs/zsh/p10k.zsh -> ~/.p10k.zsh\n"
+		fi
+		if [[ $CFG_TMUX -eq 1 ]]; then printf "  - configs/tmux/tmux.conf -> ~/.tmux.conf\n"; fi
+		if [[ $CFG_VIM -eq 1 ]]; then printf "  - configs/vi/vim/vimrc -> ~/.vimrc\n"; fi
+		if [[ $CFG_NEOVIM -eq 1 ]]; then printf "  - configs/vi/nvim -> ~/.config/nvim\n"; fi
+		if [[ $CFG_GHOSTTY -eq 1 ]]; then printf "  - configs/ghostty -> ~/.config/ghostty\n"; fi
+	fi
 
 	print_frame_footer "[←/→] Move  [Enter] Confirm  [Q] Quit"
 }
@@ -573,10 +555,11 @@ draw_run_screen() {
 
 	clear_screen
 	print_banner
-	print_frame_header "$(action_label) 6/6" "Running" 6
+	print_frame_header "$(action_label) 6/6" "${6:-Running}" 6
 	render_progress "${done_count}" "${total_count}"
 	printf "\n"
-	printf "  %bSummary:%b success=%d failed=%d\n" "${C_ACCENT}" "${C_RESET}" "${success_count}" "${fail_count}"
+	printf "  %bCommand summary:%b success=%d failed=%d\n" "${C_ACCENT}" "${C_RESET}" "${success_count}" "${fail_count}"
+	if [[ -z "$current_cmd" ]]; then return 0; fi
 	printf "\n  %bCurrent:%b %s\n\n" "${C_TITLE}" "${C_RESET}" "${current_cmd}"
 }
 
@@ -585,7 +568,17 @@ wait_finish_prompt() {
 	read -r
 }
 
+# shellcheck source=scripts/lib/failures.sh
+source "${script_dir}/scripts/lib/failures.sh"
+
+execute_command() {
+	(cd "${script_dir}" && eval "$1")
+}
+
 run_commands() {
+	unset LICHT_FAILURES
+	start_report
+	trap 'rm -f "$LICHT_FAILURES"' EXIT
 	local i
 	local success_count=0
 	local fail_count=0
@@ -594,7 +587,7 @@ run_commands() {
 	for ((i = 0; i < ${#COMMANDS[@]}; i++)); do
 		draw_run_screen "${done_count}" "${#COMMANDS[@]}" "${success_count}" "${fail_count}" "${COMMANDS[i]}"
 		printf "  %b[%d/%d]%b %s\n" "${C_ACCENT}" "$((i + 1))" "${#COMMANDS[@]}" "${C_RESET}" "${COMMANDS[i]}"
-		if (cd "${script_dir}" && eval "${COMMANDS[i]}"); then
+		if run_component "${COMMANDS[i]}" execute_command "${COMMANDS[i]}"; then
 			success_count=$((success_count + 1))
 			done_count=$((done_count + 1))
 			printf "  %bOK%b\n\n" "${C_OK}" "${C_RESET}"
@@ -602,14 +595,17 @@ run_commands() {
 			fail_count=$((fail_count + 1))
 			done_count=$((done_count + 1))
 			printf "  %bFAILED%b\n\n" "${C_ERROR}" "${C_RESET}"
-			draw_run_screen "${done_count}" "${#COMMANDS[@]}" "${success_count}" "${fail_count}" "${COMMANDS[i]}"
-			printf "  %bExecution stopped due to failure.%b\n" "${C_ERROR}" "${C_RESET}"
-			wait_finish_prompt
-			return 1
+			if [[ "$ACTION" != install ]]; then break; fi
 		fi
 	done
 
-	draw_run_screen "${done_count}" "${#COMMANDS[@]}" "${success_count}" "${fail_count}" ""
+	draw_run_screen "${done_count}" "${#COMMANDS[@]}" "${success_count}" "${fail_count}" "" "Finished"
+	if [[ $fail_count -gt 0 ]]; then
+		printf "  %bFinished with errors.%b\n" "$C_ERROR" "$C_RESET"
+		show_failures
+		wait_finish_prompt
+		return 1
+	fi
 	printf "  %bDone.%b All commands succeeded.\n" "${C_OK}" "${C_RESET}"
 	wait_finish_prompt
 	return 0
@@ -631,36 +627,15 @@ main_loop() {
 			STEP=2
 			;;
 		2)
-			menu_single "$(action_label) 2/6" "Select Scope" 2 "All" "Apps only" "Config only"
+			menu_single "$(action_label) 2/6" "Select Scope" 2 "All" "Apps only" "Environment only"
 			if [[ ${MENU_QUIT} -eq 1 ]]; then return 0; fi
 			if [[ ${MENU_BACK} -eq 1 ]]; then STEP=1; continue; fi
 			case ${MENU_RESULT} in
-			0)
-				SCOPE="all"
-				APP_BREW=1
-				APP_CLAUDE=1
-				CFG_ZSH=1
-				CFG_TMUX=1
-				CFG_VIM=1
-				CFG_NEOVIM=0
-				CFG_GHOSTTY=1
-				CFG_CODEX=1
-				;;
-			1)
-				SCOPE="apps"
-				APP_BREW=1
-				APP_CLAUDE=0
-				;;
-			2)
-				SCOPE="conf"
-				CFG_ZSH=1
-				CFG_TMUX=1
-				CFG_VIM=1
-				CFG_NEOVIM=0
-				CFG_GHOSTTY=1
-				CFG_CODEX=1
-				;;
+			0) SCOPE="all" ;;
+			1) SCOPE="apps" ;;
+			2) SCOPE="conf" ;;
 			esac
+			reset_components
 			STEP=3
 			;;
 		3)
@@ -670,7 +645,7 @@ main_loop() {
 				if [[ ${MENU_BACK} -eq 1 ]]; then STEP=2; continue; fi
 			fi
 			if [[ "${SCOPE}" == "all" || "${SCOPE}" == "conf" ]]; then
-				menu_configs_multi
+				menu_environment_multi
 				if [[ ${MENU_QUIT} -eq 1 ]]; then return 0; fi
 				if [[ ${MENU_BACK} -eq 1 ]]; then
 					if [[ "${SCOPE}" == "all" || "${SCOPE}" == "apps" ]]; then
@@ -708,7 +683,7 @@ main_loop() {
 			;;
 		6)
 			run_commands
-			return 0
+			return $?
 			;;
 		esac
 	done

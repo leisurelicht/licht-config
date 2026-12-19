@@ -70,7 +70,7 @@ git submodule update --init --recursive
 
 # or run scripts directly
 ./scripts/install.sh --conf zsh
-./scripts/install.sh --apps brew all
+./scripts/install.sh --apps base
 ```
 
 ## Usage
@@ -89,15 +89,55 @@ git submodule update --init --recursive
 ./launcher.sh
 ```
 
-The launcher provides a guided TUI flow:
-- choose `Install` or `Uninstall`
-- choose scope (`All`, `Apps only`, `Config only`)
-- select components step by step
-- preview commands before execution
+Choose `Install` or `Uninstall`, then select `Apps only`, `Environment only` or `All`. In the Launcher, `All` opens both selection screens with the defaults below. Press Space to toggle a component and `b` to change Base mode. Review the commands before confirming.
+
+| Screen | Component | Selected by default | Installs |
+| --- | --- | --- | --- |
+| Apps | `base` | Yes | Common CLI tools and applications |
+| Apps | `claude` | No | Claude Code, Dippy with a Bash hook, and RTK setup for Claude |
+| Apps | `codex` | No | Codex CLI and desktop app, RTK setup for Codex, and personal config links |
+| Environment | `zsh`, `tmux`, `vim` | Yes | Shell, multiplexer and editor configuration with dependencies |
+| Environment | `neovim` | No | Neovim configuration and dependencies |
+| Environment | `ghostty` | No | Ghostty configuration and the macOS cask |
+
+### Command line
+
+Base mode (`all`, `formula` or `cask`) filters only the Base list and defaults to `all`. For example, `--apps all formula` includes Base formulae and both complete assistant modules.
+
+| Command | Scope |
+| --- | --- |
+| `./scripts/install.sh --apps base formula` | Base formulae only |
+| `./scripts/install.sh --apps base cask` | Base casks only |
+| `./scripts/install.sh --apps claude` | Claude module |
+| `./scripts/install.sh --apps codex` | Codex module, including personal links |
+| `./scripts/install.sh --apps all` | All three Apps modules, including both assistants |
+| `./scripts/install.sh --conf codex` | Personal Codex links only |
+| `./scripts/install.sh --conf all` | All Environment components plus the Codex links |
+| `./scripts/install.sh all` | All apps and configurations, including optional components |
+
+Use `./scripts/install.sh --dry-run --apps all` to preview the app installers. To uninstall a component, use the same arguments with `./scripts/uninstall.sh`.
+
+Install continues after individual Homebrew failures. [The shared reporter](scripts/lib/failures.sh) combines package, tap, post-install and configuration errors into one report. The final screen counts top-level commands and lists failed packages with the failing step and diagnostic. A failed run exits with status 1. Uninstall stops on the first failed command.
+
+### Assistant hooks
+
+Base includes the RTK formula and leaves assistant settings alone. Selecting Claude or Codex ensures RTK is available even when Base is unchecked. [The hook helper](scripts/lib/hooks.py) requires Python 3.8+. It runs `rtk init` in a temporary home and imports just the generated Bash hook. This keeps RTK from writing through personal instruction links.
+
+| Hook | Settings file | Backup directory |
+| --- | --- | --- |
+| RTK for Claude | `~/.claude/settings.json` | `backups/rtk-claude/<home-id>/` |
+| RTK for Codex | `~/.codex/hooks.json` | `backups/rtk-codex/<home-id>/` |
+| Dippy for Claude | `~/.claude/settings.json` | `backups/dippy/<home-id>/` |
+
+Keep the backups until uninstall. Uninstall restores unchanged settings or removes only managed entries when other settings changed. It keeps the shared RTK package. Invalid JSON and symlinked settings require manual review.
+
+### Claude
+
+Selecting `claude` installs Claude Code and enables Dippy to approve matching Bash commands automatically through a `PreToolUse` hook. If you had already configured Dippy, uninstall leaves your hook and its package in place.
 
 ### Codex
 
-Edit [configs/codex](configs/codex/) to version personal instructions, prompts and skills. On a new machine, run the install command from this checkout. It only creates links and backups. Install Codex and RTK separately.
+Edit [configs/codex](configs/codex/) to version personal instructions, prompts and skills. Choose `codex` in Apps for a full installation. To manage just the links and backups on an existing setup, run the following commands from this checkout.
 
 ```bash
 ./scripts/install.sh --dry-run --conf codex
@@ -112,7 +152,7 @@ Edit [configs/codex](configs/codex/) to version personal instructions, prompts a
 | `configs/codex/skills/{git-commit,cpw}` | Individual directories in `~/.agents/skills/` |
 | `configs/codex/skills/review-verification-protocol` | `~/.codex/skills/review-verification-protocol` |
 
-The launcher and `--conf all` include Codex. Existing files and skill directories move to the ignored `backups/codex/` and `backups/agents/` trees. Reinstalling preserves the first backup. Uninstall restores it only when the link still points to this checkout.
+Existing files and skill directories move to the ignored `backups/codex/` and `backups/agents/` trees. Reinstalling preserves the first backup. Uninstall restores it only when the link still points to this checkout.
 
 The [link list](scripts/lib/codex.sh) leaves credentials, `config.toml`, history, memory and third-party skills on each machine. Keep project instructions in their own repositories. [Prompt examples](configs/codex/prompts.md) are for manual use.
 
@@ -261,7 +301,8 @@ The [link list](scripts/lib/codex.sh) leaves credentials, `config.toml`, history
   1. install full version
 
   ```bash
-  ./scripts/install.sh [vim/neovim]
+  ./scripts/install.sh --conf vim
+  ./scripts/install.sh --conf neovim
   ```
 
   2. only install mini vim
@@ -273,14 +314,8 @@ The [link list](scripts/lib/codex.sh) leaves credentials, `config.toml`, history
 - uninstall
 
   ```bash
-  ./scripts/uninstall.sh [vim/neovim]
-  ```
-
-- ghostty
-
-  ```bash
-  ./scripts/install.sh --conf ghostty
-  ./scripts/uninstall.sh --conf ghostty
+  ./scripts/uninstall.sh --conf vim
+  ./scripts/uninstall.sh --conf neovim
   ```
 
 #### File structure
@@ -302,13 +337,21 @@ configs/vi
    └── vimrc
 ```
 
-### Helper scripts
+### Ghostty
+
+Select `ghostty` in Environment to link `configs/ghostty` to `~/.config/ghostty`. On macOS the installer also installs the Ghostty cask if needed. Uninstall restores the previous configuration and removes the cask only when this checkout installed it.
 
 ```bash
-./scripts/brew.sh
-./scripts/for_claude.sh
-# shared sources of install lists
-./apps/brew_lists.sh
-./apps/for_claude_lists.sh
+./scripts/install.sh --conf ghostty
+./scripts/uninstall.sh --conf ghostty
+```
+
+### Helper scripts
+
+[The Homebrew installer](scripts/brew.sh) reads the [Base](apps/base_lists.sh), [Claude](apps/claude_lists.sh) and [Codex](apps/codex_lists.sh) package lists. Use the main installer for complete module setup.
+
+```bash
+./scripts/brew.sh formula base
+./scripts/for_claude.sh  # compatibility shortcut
 ./scripts/check.sh
 ```

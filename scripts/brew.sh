@@ -2,7 +2,8 @@
 
 set -e
 
-mode="${1}"
+mode=${1:-all}
+module=${2:-base}
 
 script_dir=$(
 	cd "$(dirname "${0}")" || exit
@@ -10,13 +11,32 @@ script_dir=$(
 )
 # shellcheck source=lib/log.sh
 source "${script_dir}/lib/log.sh"
-# shellcheck source=../apps/brew_lists.sh
-source "${script_dir}/../apps/brew_lists.sh"
+case "$module" in
+base)
+	# shellcheck source=../apps/base_lists.sh
+	source "$script_dir/../apps/base_lists.sh"
+	BREW_ITEMS=("${BASE_BREW_ITEMS[@]}")
+	;;
+claude)
+	# shellcheck source=../apps/claude_lists.sh
+	source "$script_dir/../apps/claude_lists.sh"
+	BREW_ITEMS=("${CLAUDE_BREW_ITEMS[@]}")
+	;;
+codex)
+	# shellcheck source=../apps/codex_lists.sh
+	source "$script_dir/../apps/codex_lists.sh"
+	BREW_ITEMS=("${CODEX_BREW_ITEMS[@]}")
+	;;
+*) echo "Unknown app module: $module" >&2; exit 1 ;;
+esac
 
 init_log_style
+# shellcheck source=lib/failures.sh
+source "${script_dir}/lib/failures.sh"
+start_report
 
 if ! command -v brew >/dev/null 2>&1; then
-	log_error "Homebrew is not installed"
+	record_failure Homebrew "Homebrew is not installed"
 	log_info "Install it from: https://brew.sh"
 	exit 1
 fi
@@ -28,7 +48,7 @@ is_valid_brew_mode() {
 
 if ! is_valid_brew_mode "${mode}"; then
 	log_error "Unknown mode: ${mode}"
-	log_info "Usage: ./scripts/brew.sh [all|formula|cask]"
+	log_info "Usage: ./scripts/brew.sh [all|formula|cask] [base|claude|codex]"
 	exit 1
 fi
 
@@ -80,10 +100,7 @@ ensure_brew_tap() {
 	fi
 
 	log_step "Tapping ${tap_name}"
-	if ! brew tap "${tap_name}"; then
-		log_error "Failed to tap ${tap_name}"
-		return 1
-	fi
+	run_item "$BREW_ITEM_NAME (tap $tap_name)" brew tap "$tap_name"
 }
 
 is_item_enabled_for_mode() {
@@ -132,22 +149,29 @@ install_item() {
 	fi
 }
 
+# Reconcile hooks even if Homebrew already has the dependency.
+configure_hook() {
+	case "$module:$1" in
+	claude:dippy) run_item "Dippy hook" python3 "$script_dir/lib/hooks.py" install dippy ;;
+	claude:rtk|codex:rtk) run_item "RTK ($module)" python3 "$script_dir/lib/hooks.py" install "$module" ;;
+	esac
+}
+
 target_count=0
 for item in "${BREW_ITEMS[@]}"; do
 	if ! parse_brew_item "${item}"; then
-		log_error "Invalid brew item format: ${item}"
-		exit 1
+		record_failure "$item" "Invalid brew item format"
+		continue
 	fi
 	if is_item_enabled_for_mode "${mode}" "${BREW_ITEM_TYPE}"; then
 		target_count=$((target_count + 1))
 	fi
 done
 
-log_info "Installing ${target_count} brew item(s)..."
+log_info "Installing ${target_count} ${module} item(s)..."
 for item in "${BREW_ITEMS[@]}"; do
 	if ! parse_brew_item "${item}"; then
-		log_error "Invalid brew item format: ${item}"
-		exit 1
+		continue
 	fi
 	if ! is_item_enabled_for_mode "${mode}" "${BREW_ITEM_TYPE}"; then
 		continue
@@ -155,6 +179,7 @@ for item in "${BREW_ITEMS[@]}"; do
 
 	if is_item_installed "${BREW_ITEM_TYPE}" "${BREW_ITEM_NAME}"; then
 		log_ok "${BREW_ITEM_NAME} already installed"
+		configure_hook "$BREW_ITEM_NAME" || :
 		continue
 	fi
 
@@ -171,25 +196,29 @@ for item in "${BREW_ITEMS[@]}"; do
 	fi
 
 	log_step "Installing ${BREW_ITEM_TYPE} ${BREW_ITEM_NAME}"
-	if ! install_item "${BREW_ITEM_TYPE}" "${BREW_ITEM_NAME}"; then
-		log_error "Failed to install ${BREW_ITEM_TYPE} ${BREW_ITEM_NAME}"
+	label=$BREW_ITEM_TYPE
+	case "$module" in
+	claude) label="Claude $label" ;;
+	codex) label="Codex $label" ;;
+	esac
+	if ! run_item "$BREW_ITEM_NAME ($label)" install_item "$BREW_ITEM_TYPE" "$BREW_ITEM_NAME"; then
 		continue
 	fi
+
+	configure_hook "$BREW_ITEM_NAME" || :
 
 	# Run post-install command if specified
 	if [[ -n "${BREW_ITEM_POST_CMD}" ]]; then
 		# Support multiple commands separated by ;;
-		local cmd
 		while IFS= read -r cmd; do
 			if [[ -z "${cmd}" ]]; then
 				continue
 			fi
 			log_step "Running post-install: ${cmd}"
-			if ! bash -c "${cmd}"; then
-				log_error "Failed to run post-install: ${cmd}"
-			fi
+			run_item "$BREW_ITEM_NAME (post-install: $cmd)" bash -c "$cmd" </dev/null || continue
 		done <<< "${BREW_ITEM_POST_CMD//;;/$'\n'}"
 	fi
 done
 
-log_ok "Done"
+if [[ $install_status -eq 0 ]]; then log_ok "Done"; fi
+exit "$install_status"

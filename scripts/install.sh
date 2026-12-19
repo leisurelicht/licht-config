@@ -84,14 +84,12 @@ ensure_brew_formula() {
 		log_ok "[ ${formula_name} ] has been installed."
 	else
 		log_step "Install [ ${formula_name} ]."
-		if ! run_cmd brew install "${formula_name}"; then
-			fail "Failed to install brew formula [ ${formula_name} ]."
-		fi
+		run_item "$formula_name (formula)" run_cmd brew install "${formula_name}" || return 1
 	fi
 }
 
 ensure_brew_cask() {
-	local cask_name=$1
+	local cask_name=$1 marker=${2:-}
 
 	if ! has brew; then
 		if [[ ${DRY_RUN} -eq 1 ]]; then
@@ -105,8 +103,10 @@ ensure_brew_cask() {
 		log_ok "[ ${cask_name} ] has been installed."
 	else
 		log_step "Install [ ${cask_name} ]."
-		if ! run_cmd brew install --cask "${cask_name}"; then
-			fail "Failed to install brew cask [ ${cask_name} ]."
+		run_item "$cask_name (cask)" run_cmd brew install --cask "${cask_name}" || return 1
+		# Only uninstall a cask when this checkout originally installed it.
+		if [[ -n $marker && $DRY_RUN == 0 ]]; then
+			( set -C; printf '%s\n' "$HOME" >"$marker" ) || log_warn "Could not record $cask_name cask ownership"
 		fi
 	fi
 }
@@ -123,9 +123,7 @@ ensure_brew_tap() {
 	fi
 
 	if ! brew tap | grep -Fxq "${tap_name}"; then
-		if ! run_cmd brew tap "${tap_name}"; then
-			fail "Failed to add brew tap [ ${tap_name} ]."
-		fi
+		run_item "$2 (tap $tap_name)" run_cmd brew tap "${tap_name}" || return 1
 	fi
 }
 
@@ -231,7 +229,7 @@ check_codex_link() {
 	fi
 }
 
-install_codex_link() {
+install_managed_link() {
 	local source_path=$1 target_path=$2 backup_path=$3 saved=0
 	if codex_link_matches "${source_path}" "${target_path}"; then
 		log_ok "Already linked [ ${target_path} ]."
@@ -240,6 +238,9 @@ install_codex_link() {
 
 	ensure_dir_exists "${target_path%/*}"
 	if [[ -e "${target_path}" || -L "${target_path}" ]]; then
+		if [[ -e "$backup_path" || -L "$backup_path" ]]; then
+			fail "Both [ $target_path ] and [ $backup_path ] exist. Neither was replaced."
+		fi
 		ensure_dir_exists "${backup_path%/*}"
 		log_step "Back up [ ${target_path} ] to [ ${backup_path} ]."
 		run_cmd mv "${target_path}" "${backup_path}" || fail "Could not back up [ ${target_path} ]."
@@ -312,20 +313,40 @@ upsert_fzf_custom_config() {
 		cat "${source_file}"
 	} >"${target_file}"
 }
-install_on_mac() {
+
+install_remote_script() {
+	local installer
+	installer=$(curl -fsSL "$1") || return $?
+	[[ -n "$installer" ]] || return 1
+	/bin/bash -c "$installer"
+}
+
+install_fzf() {
+	local prefix
+	prefix=$(brew --prefix fzf) || return 1
+	[[ -n "$prefix" ]] || return 1
+	"$prefix/install"
+}
+
+ensure_homebrew() {
 	if ! has brew; then
 		log_step "[ brew ] is not installed, start to install."
 		if [[ ${DRY_RUN} -eq 1 ]]; then
 			log_dry "install Homebrew"
-		elif ! /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"; then
+		elif ! run_item Homebrew install_remote_script https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh; then
 			fail "Failed to install Homebrew."
 		fi
 	fi
+}
 
-	ensure_brew_formula git
+install_on_mac() {
+	ensure_homebrew
+	if ((zsh + tmux + vim + neovim > 0)); then
+		ensure_brew_formula git
+	fi
 
 	if [[ ${zsh} == 1 ]]; then
-		installed=("lua" "zsh" "git" "fzf" "zoxide" "ripgrep" "bat" "trash" "fd" "eza")
+		installed=("lua" "zsh" "fzf" "zoxide" "ripgrep" "bat" "trash" "fd" "eza")
 
 		for soft in "${installed[@]}"; do
 			ensure_brew_formula "${soft}"
@@ -334,12 +355,10 @@ install_on_mac() {
 		ensure_brew_cask font-hack-nerd-font
 
 		if [[ ! -e "${HOME}/.fzf.zsh" ]]; then
-			if has brew; then
-				run_cmd "$(brew --prefix fzf)"/install
-			elif [[ ${DRY_RUN} -eq 1 ]]; then
+			if [[ ${DRY_RUN} -eq 1 ]]; then
 				log_dry "brew --prefix fzf && <prefix>/install"
-			else
-				fail "[ brew ] is not installed."
+			elif brew_has fzf; then
+				run_item "fzf (post-install)" install_fzf || :
 			fi
 		fi
 	fi
@@ -349,12 +368,17 @@ install_on_mac() {
 	fi
 
 	if [[ ${vim} == 1 ]]; then
-		installed=("vim" "im-select" "curl")
-		ensure_brew_tap daipeihust/tap
+		ensure_brew_formula vim
+	fi
 
-		for soft in "${installed[@]}"; do
-			ensure_brew_formula "${soft}"
-		done
+	if [[ ${vim} == 1 || ${neovim} == 1 ]]; then
+		if ensure_brew_tap daipeihust/tap im-select; then
+			ensure_brew_formula im-select
+		fi
+	fi
+
+	if [[ ${vim} == 1 ]]; then
+		ensure_brew_formula curl
 	fi
 
 	if [[ ${neovim} == 1 ]]; then
@@ -364,13 +388,11 @@ install_on_mac() {
 			"luarocks" "luarocks"
 			"node" "node"
 			"sqlite" "sqlite"
-			"im-select" "im-select"
 			"lazygit" "lazygit"
 			"go" "go"
 			"wget" "wget"
 			"gnu-sed" "gnu-sed"
 		)
-		ensure_brew_tap daipeihust/tap
 
 		for ((i = 0; i < "${#installed[@]}"; )); do
 			ensure_brew_formula "${installed[$i + 1]}"
@@ -470,37 +492,29 @@ log_root_path_once() {
 print_usage() {
 	cat <<'EOF'
 Usage:
-  ./scripts/install.sh [--dry-run] --apps <brew|all|claude> [args...]
-      Install apps.
+  ./scripts/install.sh [--dry-run] --apps <all|base|claude|codex> [base_mode]
+      base installs common packages without assistant setup.
+      claude installs Claude Code, Dippy and the Claude RTK hook.
+      codex installs Codex CLI and app, the RTK hook and personal links.
+      all includes all three modules. Only Base uses the optional mode.
 
   ./scripts/install.sh [--dry-run] --conf <all|zsh|tmux|vim|neovim|ghostty|codex>
-      Install config symlinks + related setup.
+      Install selected settings and dependencies. On macOS Ghostty includes
+      the cask. Use --conf codex to link personal files without installing apps.
 
   ./scripts/install.sh [--dry-run] all
-      Install all apps + all configs.
-
-  ./scripts/install.sh [--dry-run] --apps brew <brew_mode>
-      Install Homebrew formulae/casks from `scripts/brew.sh`.
-
-  ./scripts/install.sh [--dry-run] --apps all
-      Install all app installers under `scripts/`.
-
-  ./scripts/install.sh [--dry-run] --apps claude
-      Install Claude-related tooling from `scripts/for_claude.sh`.
-
-  ./scripts/install.sh [--dry-run] --conf codex
-      Link personal instructions, prompts and skills without installing apps.
+      Install all apps and configurations.
 
 Options:
   --dry-run         Print actions without changing files.
   -h, --help        Show this help.
 
 Arguments:
-  brew_mode  all | formula | cask
+  base_mode  all (default) | formula | cask
 
 Examples:
   ./scripts/install.sh --conf zsh
-  ./scripts/install.sh --apps brew formula
+  ./scripts/install.sh --apps base formula
   ./scripts/install.sh --apps claude
   ./scripts/install.sh all
 EOF
@@ -543,35 +557,44 @@ parse_flags() {
 	ARGS=("$@")
 }
 
+install_codex_config() {
+	log_section "Install config: codex"
+	for_each_codex_link check_codex_link "$config_path" || return 1
+	for_each_codex_link install_managed_link "$config_path"
+}
+
 install_apps() {
-	log_root_path_once
-
-	local app=${1:-all}
-	local brew_mode=${2:-all}
-
-	case "${app}" in
-	all)
-		log_section "Install apps: brew (${brew_mode}) + claude"
-		"${config_path}/scripts/brew.sh" "${brew_mode}"
-		"${config_path}/scripts/for_claude.sh"
-		;;
-	brew)
-		log_section "Install apps: brew (${brew_mode})"
-		"${config_path}/scripts/brew.sh" "${brew_mode}"
-		;;
-	claude)
-		log_section "Install apps: claude"
-		"${config_path}/scripts/for_claude.sh"
-		;;
-	*)
-		log_error "Unknown apps parameter: ${app}"
-		print_usage
-		exit 1
-		;;
+	local app=$1 mode=${2:-all} module
+	case "$app" in
+	base|all) ;;
+	claude|codex) [[ $# -eq 1 ]] || fail "Base mode only applies to base or all" ;;
+	*) fail "Unknown apps parameter: $app" ;;
 	esac
+	case "$mode" in
+	all|formula|cask) ;;
+	*) fail "Unknown base mode: $mode" ;;
+	esac
+	[[ $# -le 2 ]] || fail "Too many app arguments"
+
+	log_root_path_once
+	if [[ $os_name == Darwin && $platform_ready == 0 ]]; then
+		ensure_homebrew
+	fi
+	for module in base claude codex; do
+		[[ $app == all || $app == "$module" ]] || continue
+		[[ $module == base ]] || mode=all
+		log_section "Install apps: $module"
+		run_component "$module" run_cmd "$script_dir/brew.sh" "$mode" "$module" || :
+		if [[ $module == codex ]]; then
+			run_item "Codex configuration" install_codex_config || :
+		fi
+	done
 }
 
 init_log_style
+# shellcheck source=lib/failures.sh
+source "${script_dir}/lib/failures.sh"
+start_report
 SCRIPT_START_SECONDS=${SECONDS}
 parse_flags "$@"
 set -- "${ARGS[@]}"
@@ -629,8 +652,7 @@ if [[ "${primary}" == "all" ]]; then
 		platform_ready=1
 	fi
 
-	install_apps "brew" "all"
-	install_apps "claude"
+	install_apps all
 
 	# continue with conf all
 	set -- conf all
@@ -644,37 +666,9 @@ if [[ "${primary}" == "apps" ]]; then
 		exit 0
 	fi
 
-	if [[ ${os_name} == 'Darwin' ]]; then
-		# For apps-only installs, bootstrap brew first on blank macOS.
-		log_section "Install platform dependencies (macOS)"
-		log_root_path_once
-		install_on_mac
-		platform_ready=1
-	fi
-
-	case "${secondary}" in
-	brew)
-		if [[ -z "${3:-}" ]]; then
-			print_usage
-			exit 1
-		fi
-		install_apps "brew" "${3}"
-		;;
-	all)
-		if [[ -n "${3:-}" ]]; then
-			print_usage
-			exit 1
-		fi
-		install_apps "all" "all"
-		;;
-	claude)
-		install_apps "${secondary}"
-		;;
-	*)
-		install_apps "${secondary}" "${3:-all}"
-		;;
-	esac
-	exit 0
+	shift
+	install_apps "$@"
+	exit "$install_status"
 fi
 
 if [[ "${primary}" == "conf" ]]; then
@@ -704,11 +698,11 @@ if [[ ${command_found} -ne 1 ]]; then
 	exit 1
 fi
 
-if [[ "$1" == "codex" || "$1" == "all" ]]; then
-	log_section "Install config: codex"
-	for_each_codex_link check_codex_link "${config_path}" || exit 1
-	for_each_codex_link install_codex_link "${config_path}" || exit 1
-	if [[ "$1" == "codex" ]]; then
+# The full app installation has already linked Codex once.
+if [[ $orig_primary != all && ( $1 == codex || $1 == all ) ]]; then
+	run_item "Codex configuration" install_codex_config || :
+	if [[ $1 == codex ]]; then
+		if [[ $install_status -ne 0 ]]; then exit "$install_status"; fi
 		log_ok "Install completed in $((SECONDS - SCRIPT_START_SECONDS))s"
 		exit 0
 	fi
@@ -763,14 +757,13 @@ if [[ ${tmux} == 1 ]]; then
 		if [[ ! -e ~/.tmux/plugins/tpm && ! -L ~/.tmux/plugins/tpm ]]; then
 			tpm_created=1
 		fi
-		if ! run_cmd git clone https://github.com/tmux-plugins/tpm ~/.tmux/plugins/tpm; then
+		if ! run_item tpm run_cmd git clone https://github.com/tmux-plugins/tpm ~/.tmux/plugins/tpm; then
 			if [[ ${tpm_created} -eq 1 ]]; then
 				run_cmd rm -rf ~/.tmux/plugins/tpm >/dev/null 2>&1 || true
 			fi
-			log_error "Download tpm failed, install stop"
-			exit 1
+		else
+			log_ok "Download tpm succeed"
 		fi
-		log_ok "Download tpm succeed"
 	fi
 
 	ensure_file_symlink \
@@ -795,7 +788,7 @@ if [[ ${vim} == 1 ]]; then
 	# 安装vim插件
 	log_info "Install vim plugins"
 	if has vim; then
-		run_cmd vim +PlugInstall +UpdateRemotePlugins +qa
+		run_cmd vim +PlugInstall +UpdateRemotePlugins +qa || record_failure "vim (plugins)" "Command failed (exit $?)"
 	else
 		log_warn "vim not found, skip plugin install."
 	fi
@@ -815,7 +808,7 @@ if [[ ${neovim} == 1 ]]; then
 	log_info "Install nvim plugins"
 	if has nvim; then
 		if [[ -f "${HOME}/.config/nvim/init.lua" ]]; then
-			run_cmd nvim +Lazy +qa
+			run_cmd nvim +Lazy +qa || record_failure "nvim (plugins)" "Command failed (exit $?)"
 		else
 			log_warn "No init.lua found, skip plugin install."
 		fi
@@ -830,14 +823,7 @@ fi
 		# golang version manager
 	if ! has "g"; then
 		log_step "Install [ g ]."
-		if [[ ${DRY_RUN} -eq 1 ]]; then
-			log_dry "curl -sSL https://raw.githubusercontent.com/voidint/g/master/install.sh | bash"
-		else
-			if ! curl -sSL https://raw.githubusercontent.com/voidint/g/master/install.sh | bash; then
-				log_error "Install g failed"
-				exit 1
-			fi
-		fi
+		run_item g run_cmd install_remote_script https://raw.githubusercontent.com/voidint/g/master/install.sh || :
 	fi
 
 	# nvm
@@ -845,31 +831,16 @@ fi
 		log_ok "NVM already installed, skipping."
 	else
 		log_step "Installing NVM..."
-		if [[ ${DRY_RUN} -eq 1 ]]; then
-			log_dry "curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.4/install.sh | bash"
-		else
-			if ! curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.4/install.sh | bash; then
-				log_error "Install NVM failed"
-				exit 1
-			fi
-		fi
+		run_item NVM run_cmd install_remote_script https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.4/install.sh || :
 	fi
 
 	# zinit
 	if [[ -f "${XDG_DATA_HOME:-${HOME}/.local/share}/zinit/zinit.git/zinit.zsh" ]]; then
 		log_ok "Zinit already installed, skipping."
 	else
-		if [[ ${DRY_RUN} -eq 1 ]]; then
-			log_dry "install zinit via curl | bash"
-		else
-			if ! bash -c "$(curl --fail --show-error --silent --location https://raw.githubusercontent.com/zdharma-continuum/zinit/HEAD/scripts/install.sh)"; then
-				log_error "Install zinit failed, install stop"
-				exit 1
-			fi
-
-			if [[ ! -f "${XDG_DATA_HOME:-${HOME}/.local/share}/zinit/zinit.git/zinit.zsh" ]]; then
-				log_error "Zinit was not installed correctly, install stop"
-				exit 1
+		if run_item zinit run_cmd install_remote_script https://raw.githubusercontent.com/zdharma-continuum/zinit/HEAD/scripts/install.sh; then
+			if [[ ${DRY_RUN} -eq 0 && ! -f "${XDG_DATA_HOME:-${HOME}/.local/share}/zinit/zinit.git/zinit.zsh" ]]; then
+				record_failure zinit "Installer did not create zinit.zsh"
 			fi
 		fi
 	fi
@@ -908,19 +879,16 @@ fi
 			log_warn "Failed to change shell to zsh. You may need to do it manually."
 		fi
 	fi
-	run_cmd zsh -lc 'source ~/.zshrc'
+	run_cmd zsh -lc 'source ~/.zshrc' || record_failure "zsh (post-install)" "Command failed (exit $?)"
 fi
 
 if [[ ${ghostty} == 1 ]]; then
 	log_section "Install config: ghostty"
-	ensure_dir_symlink \
-		"${HOME}/.config/ghostty" \
-		"${config_path}/configs/ghostty" \
-		"${config_path}/backups/ghostty.bak" \
-		"Ghostty config" \
-		"Ghostty config dir exists, back up and delete it." \
-		"Create symlink for ghostty config"
+	if [[ $os_name != Darwin ]] || ensure_brew_cask ghostty "$config_path/backups/ghostty.cask-installed"; then
+		install_managed_link "$config_path/configs/ghostty" "$HOME/.config/ghostty" "$config_path/backups/ghostty.bak"
+	fi
 fi
 
 log_info "Please change Non-ASCII Font to Hack Nerd Font"
+if [[ $install_status -ne 0 ]]; then exit "$install_status"; fi
 log_ok "Install completed in $((SECONDS - SCRIPT_START_SECONDS))s"

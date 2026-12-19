@@ -16,8 +16,9 @@ This repo is primarily a symlink-based config installer:
 ```text
 .
 ├── apps/
-│   ├── brew_lists.sh
-│   └── for_claude_lists.sh
+│   ├── base_lists.sh
+│   ├── claude_lists.sh
+│   └── codex_lists.sh
 ├── scripts/
 │   ├── brew.sh
 │   ├── install.sh
@@ -26,6 +27,8 @@ This repo is primarily a symlink-based config installer:
 │   ├── for_claude.sh
 │   └── lib/
 │       ├── codex.sh
+│       ├── failures.sh
+│       ├── hooks.py
 │       └── log.sh
 ├── configs/
 │   ├── codex/        # personal instructions, prompts and skills
@@ -46,22 +49,26 @@ This repo is primarily a symlink-based config installer:
 
 ```bash
 ./launcher.sh
-./scripts/install.sh all [all|formula|cask]
-./scripts/install.sh --apps [all|brew|claude] [all|formula|cask]
-./scripts/install.sh --conf [all|zsh|tmux|vim|neovim|ghostty|codex]
+./scripts/install.sh all
+./scripts/install.sh --apps <base|all> [all|formula|cask]
+./scripts/install.sh --apps <claude|codex>
+./scripts/install.sh --conf <all|zsh|tmux|vim|neovim|ghostty|codex>
 ./scripts/uninstall.sh all
-./scripts/uninstall.sh --apps [brew|claude] [all|formula|cask]
-./scripts/uninstall.sh --conf [all|zsh|tmux|vim|neovim|ghostty|codex]
+./scripts/uninstall.sh --apps <base|all> [all|formula|cask]
+./scripts/uninstall.sh --apps <claude|codex>
+./scripts/uninstall.sh --conf <all|zsh|tmux|vim|neovim|ghostty|codex>
 ```
+
+The optional mode filters only Base, even with `--apps all`. Installing Base can install RTK, but only the Claude and Codex modules initialize it. Keep the shared RTK package on uninstall.
+
+The Launcher defaults to `base` in Apps and `zsh`, `tmux`, `vim` in Environment. Keep `claude`, `codex`, `neovim` and `ghostty` opt-in for installation. Environment never selects Codex. CLI `--conf codex` still manages links alone and `--conf all` includes them. On macOS only remove the Ghostty cask if this checkout installed it.
 
 ### Helper scripts
 
 ```bash
-./apps/brew_lists.sh
-./apps/for_claude_lists.sh
-./scripts/brew.sh
+./scripts/brew.sh [all|formula|cask] [base|claude|codex]
 ./scripts/check.sh
-./scripts/for_claude.sh
+./scripts/for_claude.sh # compatibility shortcut
 ```
 
 ### Validation
@@ -73,6 +80,9 @@ bash -n scripts/install.sh
 bash -n scripts/uninstall.sh
 bash -n scripts/check.sh
 bash -n scripts/lib/codex.sh
+bash -n scripts/lib/failures.sh
+for file in scripts/brew.sh scripts/for_claude.sh apps/*_lists.sh; do bash -n "$file" || exit 1; done
+./scripts/check.sh
 
 # Optional, if installed
 shellcheck -x -P SCRIPTDIR launcher.sh scripts/*.sh scripts/lib/*.sh apps/*.sh
@@ -108,6 +118,10 @@ Backup location:
 - repo backup directory: `backups/`
 
 ## High-Frequency Change Areas
+
+Manage RTK and Dippy Bash hooks via `scripts/lib/hooks.py` (Python 3.8+). Run RTK initialization in a temporary home and merge only its generated Bash hook into `~/.claude/settings.json` or `~/.codex/hooks.json`. Protect linked instructions from writes. Preserve existing hooks, back up changes per home under `backups/{rtk-claude,rtk-codex,dippy}/`, and remove only managed entries on uninstall. Test with a temporary HOME and repo copy.
+
+Use `scripts/lib/failures.sh` for batch install errors. Only the outermost caller prints the report. Test with mock Homebrew in `./scripts/check.sh`.
 
 ### 1. Config path changes
 
@@ -207,10 +221,15 @@ For any path/layout/script change, the work is not complete until all relevant i
 
 ### Add a brew package or app
 
-1. Edit `apps/brew_lists.sh`.
-2. Add items to `BREW_ITEMS` using `type:name[:tap]`.
-3. For Claude-specific app installs, edit `apps/for_claude_lists.sh` and add items to `CLAUDE_BREW_ITEMS`.
-4. Keep the list changes scoped; do not reshuffle unrelated entries.
+Add `type:name[:tap]` entries to the relevant list and preserve the order of unrelated entries.
+
+| Apps module | Source | Array |
+| --- | --- | --- |
+| Base | `apps/base_lists.sh` | `BASE_BREW_ITEMS` |
+| Claude | `apps/claude_lists.sh` | `CLAUDE_BREW_ITEMS` |
+| Codex | `apps/codex_lists.sh` | `CODEX_BREW_ITEMS` |
+
+Keep the Ghostty cask with the Environment setup in `scripts/install.sh`.
 
 ### Review this repo
 

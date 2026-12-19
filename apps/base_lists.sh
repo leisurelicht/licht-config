@@ -10,9 +10,8 @@
 # Examples:
 # "formula:mycli"                         # basic install
 # "formula:im-select:daipeihust/tap"      # with custom tap
-# "formula:rtk:::rtk init -g"             # with post-install
-# "formula:rtk:::rtk init -g;;rtk init -g --codex"  # multiple commands
-BREW_ITEMS=(
+# Shared packages in this list must not initialize assistant settings.
+BASE_BREW_ITEMS=(
 	"formula:mycli"
 	"formula:wget"
 	"formula:git"
@@ -28,20 +27,16 @@ BREW_ITEMS=(
 	"formula:bottom"
 	"formula:nmap"
 	"formula:uv"
-	"formula:rtk:::rtk init -g --auto-patch;;rtk init -g --codex"
+	"formula:rtk"
 	"cask:google-chrome"
 	"cask:itsycal"
 	"cask:browserino:alexstrnik/browserino"
 	"cask:thor"
 	"cask:iterm2"
 	"cask:spotify"
-	"cask:ghostty"
 	"cask:obsidian"
-	"cask:claude-code"
 	"cask:geph"
 	"cask:visual-studio-code"
-	"cask:codex"
-	"cask:codex-app"
 	"cask:codeisland"
 	"cask:masscode"
 )

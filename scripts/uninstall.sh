@@ -13,10 +13,12 @@ repo_root=$(
 	cd "${script_dir}/.." || exit
 	pwd
 )
-# shellcheck source=../apps/brew_lists.sh
-source "${repo_root}/apps/brew_lists.sh"
-# shellcheck source=../apps/for_claude_lists.sh
-source "${repo_root}/apps/for_claude_lists.sh"
+# shellcheck source=../apps/base_lists.sh
+source "${repo_root}/apps/base_lists.sh" || exit 1
+# shellcheck source=../apps/claude_lists.sh
+source "${repo_root}/apps/claude_lists.sh" || exit 1
+# shellcheck source=../apps/codex_lists.sh
+source "${repo_root}/apps/codex_lists.sh" || exit 1
 
 fail() {
 	log_error "$1"
@@ -42,31 +44,33 @@ config_path="${repo_root}"
 print_usage() {
 	cat <<'EOF'
 Usage:
-  ./scripts/uninstall.sh --apps <brew|claude> [args...]
-      Uninstall apps.
+  ./scripts/uninstall.sh --apps <all|base|claude|codex> [base_mode]
+      Remove selected app modules. Keep shared RTK installed.
 
   ./scripts/uninstall.sh --conf <all|zsh|tmux|vim|neovim|ghostty|codex>
-      Remove managed symlinks and restore backups.
+      Remove managed links and restore backups. Ghostty also removes the
+      Homebrew cask if this checkout installed it for this user.
 
   ./scripts/uninstall.sh all
       Uninstall all apps (if `brew` exists) + all configs.
 
-  ./scripts/uninstall.sh --conf codex
-      Remove this checkout's Codex symlinks and restore the previous files.
-
-  ./scripts/uninstall.sh --apps brew <brew_mode>
-      Uninstall Homebrew formulae/casks listed in `apps/brew_lists.sh`.
+  ./scripts/uninstall.sh --apps base [base_mode]
+      Uninstall packages listed in `apps/base_lists.sh`.
 
   ./scripts/uninstall.sh --apps claude
-      Uninstall `dippy` and untap `ldayton/dippy`.
+      Uninstall Claude Code, remove managed RTK and Dippy hooks and uninstall unused Dippy.
+
+  ./scripts/uninstall.sh --apps codex
+      Uninstall Codex CLI and app, remove the managed RTK hook and restore previous files.
+      Use --conf codex to restore the configuration alone.
 
 Options:
-  brew_mode  all | formula | cask
+  base_mode   all (default) | formula | cask, applies only to base
   -h, --help  Show this help.
 
 Examples:
   ./scripts/uninstall.sh --conf zsh
-  ./scripts/uninstall.sh --apps brew cask
+  ./scripts/uninstall.sh --apps base cask
   ./scripts/uninstall.sh --apps claude
 EOF
 }
@@ -81,7 +85,7 @@ is_valid_brew_mode() {
 }
 
 parse_brew_item() {
-	local item=$1
+	local item=${1%%:::*}
 	local rest
 
 	BREW_ITEM_TYPE=${item%%:*}
@@ -136,90 +140,64 @@ parse_flags() {
 	ARGS=("${positional[@]}")
 }
 
+uninstall_brew_items() {
+	local module=$1 mode=$2 item
+	shift 2
+	for item in "$@"; do
+		parse_brew_item "$item" || fail "Invalid $module brew item format: $item"
+		[[ $mode == all || $mode == "$BREW_ITEM_TYPE" ]] || continue
+
+		# RTK may still be used by the other module or an existing user hook.
+		if [[ $BREW_ITEM_NAME == rtk ]]; then
+			log_info "Keep shared RTK"
+			continue
+		fi
+		if [[ $module == claude && $BREW_ITEM_NAME == dippy ]]; then
+			python3 "$script_dir/lib/hooks.py" uninstall dippy || {
+				if [[ $? == 10 ]]; then continue; fi
+				fail "Cannot safely remove the Dippy hook"
+			}
+		fi
+
+		if brew list "--$BREW_ITEM_TYPE" "$BREW_ITEM_NAME" >/dev/null 2>&1; then
+			log_step "Uninstall brew $BREW_ITEM_TYPE [ $BREW_ITEM_NAME ]"
+			if [[ $BREW_ITEM_TYPE == formula ]]; then
+				brew uninstall "$BREW_ITEM_NAME" || fail "Cannot uninstall $BREW_ITEM_NAME"
+			else
+				brew uninstall --cask "$BREW_ITEM_NAME" || fail "Cannot uninstall $BREW_ITEM_NAME"
+			fi
+		fi
+
+		if [[ $module == claude && -n $BREW_ITEM_TAP ]] && brew tap | grep -Fxq "$BREW_ITEM_TAP"; then
+			log_step "Remove brew tap [ $BREW_ITEM_TAP ]"
+			brew untap "$BREW_ITEM_TAP" || log_warn "Keeping tap $BREW_ITEM_TAP"
+		fi
+	done
+}
+
 uninstall_apps() {
-	local app=${1:-}
-	local brew_mode=${2:-}
-
-	if [[ -z "${app}" ]]; then
-		print_usage
-		exit 0
-	fi
-
-	if ! has brew; then
-		log_error "[ brew ] is not installed."
-		exit 1
-	fi
-
-	case "${app}" in
-	brew)
-		if [[ -z "${brew_mode}" ]]; then
-			print_usage
-			exit 0
-		fi
-
-		if ! is_valid_brew_mode "${brew_mode}"; then
-			log_error "Unknown brew mode: ${brew_mode}"
-			print_usage
-			exit 1
-		fi
-
-		for item in "${BREW_ITEMS[@]}"; do
-			if ! parse_brew_item "${item}"; then
-				log_error "Invalid brew item format: ${item}"
-				exit 1
-			fi
-
-			if [[ "${brew_mode}" == "formula" && "${BREW_ITEM_TYPE}" != "formula" ]]; then
-				continue
-			fi
-			if [[ "${brew_mode}" == "cask" && "${BREW_ITEM_TYPE}" != "cask" ]]; then
-				continue
-			fi
-
-			if [[ "${BREW_ITEM_TYPE}" == "formula" ]]; then
-				if brew list --formula "${BREW_ITEM_NAME}" >/dev/null 2>&1; then
-					log_step "Uninstall brew formula [ ${BREW_ITEM_NAME} ]"
-					brew uninstall "${BREW_ITEM_NAME}" >/dev/null 2>&1 || true
-				fi
-			else
-				if brew list --cask "${BREW_ITEM_NAME}" >/dev/null 2>&1; then
-					log_step "Uninstall brew cask [ ${BREW_ITEM_NAME} ]"
-					brew uninstall --cask "${BREW_ITEM_NAME}" >/dev/null 2>&1 || true
-				fi
-			fi
-		done
-		;;
-	claude)
-		for item in "${CLAUDE_BREW_ITEMS[@]}"; do
-			if ! parse_brew_item "${item}"; then
-				log_error "Invalid Claude brew item format: ${item}"
-				exit 1
-			fi
-
-			if [[ "${BREW_ITEM_TYPE}" == "formula" ]]; then
-				if brew list --formula "${BREW_ITEM_NAME}" >/dev/null 2>&1; then
-					log_step "Uninstall brew formula [ ${BREW_ITEM_NAME} ]"
-					brew uninstall "${BREW_ITEM_NAME}" >/dev/null 2>&1 || true
-				fi
-			else
-				if brew list --cask "${BREW_ITEM_NAME}" >/dev/null 2>&1; then
-					log_step "Uninstall brew cask [ ${BREW_ITEM_NAME} ]"
-					brew uninstall --cask "${BREW_ITEM_NAME}" >/dev/null 2>&1 || true
-				fi
-			fi
-
-			if [[ -n "${BREW_ITEM_TAP}" ]] && brew tap | grep -Fxq "${BREW_ITEM_TAP}"; then
-				log_step "Remove brew tap [ ${BREW_ITEM_TAP} ]"
-				brew untap "${BREW_ITEM_TAP}" >/dev/null 2>&1 || true
-			fi
-		done
-		;;
-	*)
-		log_error "Unknown apps parameter: ${app}"
-		print_usage
-		exit 1
-		;;
+	local app=${1:-} mode=${2:-all}
+	case "$app" in
+	"") print_usage; exit 0 ;;
+	base|all) ;;
+	claude|codex) [[ $# -eq 1 ]] || fail "Base mode only applies to base or all" ;;
+	*) fail "Unknown apps parameter: $app" ;;
 	esac
+
+	[[ $# -le 2 ]] || fail "Too many app arguments"
+	is_valid_brew_mode "$mode" || fail "Unknown base mode: $mode"
+	has brew || fail "[ brew ] is not installed."
+	if [[ $app == base || $app == all ]]; then
+		uninstall_brew_items base "$mode" "${BASE_BREW_ITEMS[@]}"
+	fi
+	if [[ $app == claude || $app == all ]]; then
+		python3 "$script_dir/lib/hooks.py" uninstall claude || fail "Cannot safely remove the Claude RTK hook"
+		uninstall_brew_items claude all "${CLAUDE_BREW_ITEMS[@]}"
+	fi
+	if [[ $app == codex || $app == all ]]; then
+		python3 "$script_dir/lib/hooks.py" uninstall codex || fail "Cannot safely remove the Codex RTK hook"
+		uninstall_brew_items codex all "${CODEX_BREW_ITEMS[@]}"
+	fi
 }
 
 remove_fzf_custom_config() {
@@ -252,9 +230,9 @@ first_existing_backup_path() {
 	local primary_path=$1
 	local legacy_path=$2
 
-	if [[ -e "${primary_path}" ]]; then
+	if [[ -e "${primary_path}" || -L "${primary_path}" ]]; then
 		echo "${primary_path}"
-	elif [[ -n "${legacy_path}" && -e "${legacy_path}" ]]; then
+	elif [[ -n "${legacy_path}" && ( -e "${legacy_path}" || -L "${legacy_path}" ) ]]; then
 		echo "${legacy_path}"
 	fi
 }
@@ -333,8 +311,7 @@ case "${primary}" in
 all)
 	log_section "Uninstall apps + all configs"
 	if has brew; then
-		uninstall_apps "brew" "all"
-		uninstall_apps "claude"
+		uninstall_apps all
 	else
 		log_warn "[ brew ] is not installed, skip apps uninstall."
 	fi
@@ -349,9 +326,14 @@ conf)
 	;;
 apps)
 	log_section "Uninstall apps: ${secondary:-all}"
-	uninstall_apps "${secondary}" "${3:-}"
-	log_ok "Uninstall completed in $((SECONDS - SCRIPT_START_SECONDS))s"
-	exit 0
+	shift
+	uninstall_apps "$@"
+	if [[ $secondary == codex || $secondary == all ]]; then
+		set -- codex
+	else
+		log_ok "Uninstall completed in $((SECONDS - SCRIPT_START_SECONDS))s"
+		exit 0
+	fi
 	;;
 *)
 	log_error "Unknown parameter: ${primary}"
@@ -511,29 +493,21 @@ fi
 
 if [[ "${1}" == "all" || "${1}" == "ghostty" ]]; then
 	log_section "Uninstall config: ghostty"
-	ghostty_backup_path=$(first_existing_backup_path "${config_path}/backups/ghostty.bak" "${config_path}/backups/ghostty_bak")
-
-	if [ -h ~/.config/ghostty ]; then
-		log_info "Uninstall ghostty"
-	else
-		log_warn "No ghostty"
-		if [[ "${1}" == "ghostty" ]]; then
-			exit 0
-		fi
+	marker="$config_path/backups/ghostty.cask-installed"
+	if [[ -f $marker && ! -L $marker && $(<"$marker") == "$HOME" && $(uname -s) == Darwin ]] && has brew; then
+		uninstall_brew_items ghostty all cask:ghostty
+		remove_path "$marker" "Ghostty cask marker"
 	fi
 
-	if [ -h ~/.config/ghostty ]; then
-		log_info "Remove ghostty config"
-		remove_path ~/.config/ghostty "ghostty config directory" -r
-
-		if [[ -n "${ghostty_backup_path}" && -d "${ghostty_backup_path}" ]]; then
-			log_step "Move ghostty folder back"
-			if [[ ! -d ~/.config/ghostty ]]; then
-				move_path "${ghostty_backup_path}" ~/.config/ghostty "ghostty backup"
-			fi
+	target="$HOME/.config/ghostty"
+	if [[ -L $target && $(readlink "$target") == "$config_path/configs/ghostty" ]]; then
+		remove_path "$target" "Ghostty symlink"
+		ghostty_backup_path=$(first_existing_backup_path "$config_path/backups/ghostty.bak" "$config_path/backups/ghostty_bak")
+		if [[ -n $ghostty_backup_path ]]; then
+			move_path "$ghostty_backup_path" "$target" "Ghostty backup"
 		fi
-
-		log_ok "Uninstall ghostty config success"
+	else
+		log_info "Skip unmanaged or absent path [ $target ]."
 	fi
 fi
 
