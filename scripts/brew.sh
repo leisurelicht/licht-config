@@ -22,10 +22,10 @@ claude)
 	source "$script_dir/../apps/claude_lists.sh"
 	BREW_ITEMS=("${CLAUDE_BREW_ITEMS[@]}")
 	;;
-codex)
-	# shellcheck source=../apps/codex_lists.sh
-	source "$script_dir/../apps/codex_lists.sh"
-	BREW_ITEMS=("${CODEX_BREW_ITEMS[@]}")
+chatgpt)
+	# shellcheck source=../apps/chatgpt_lists.sh
+	source "$script_dir/../apps/chatgpt_lists.sh"
+	BREW_ITEMS=("${CHATGPT_BREW_ITEMS[@]}")
 	;;
 *) echo "Unknown app module: $module" >&2; exit 1 ;;
 esac
@@ -48,7 +48,7 @@ is_valid_brew_mode() {
 
 if ! is_valid_brew_mode "${mode}"; then
 	log_error "Unknown mode: ${mode}"
-	log_info "Usage: ./scripts/brew.sh [all|formula|cask] [base|claude|codex]"
+	log_info "Usage: ./scripts/brew.sh [all|formula|cask] [base|claude|chatgpt]"
 	exit 1
 fi
 
@@ -153,9 +153,31 @@ install_item() {
 configure_hook() {
 	case "$module:$1" in
 	claude:dippy) run_item "Dippy hook" python3 "$script_dir/lib/hooks.py" install dippy ;;
-	claude:rtk|codex:rtk) run_item "RTK ($module)" python3 "$script_dir/lib/hooks.py" install "$module" ;;
+	claude:rtk|chatgpt:rtk) run_item "RTK ($module)" python3 "$script_dir/lib/hooks.py" install "$module" ;;
 	esac
 }
+
+# Resolve the entire selection against the managed list before installing anything.
+if (( $# > 2 )); then
+	[[ $# == 3 && $3 =~ ^(formula|cask):[a-zA-Z0-9@+._-]+(,(formula|cask):[a-zA-Z0-9@+._-]+)*$ ]] || {
+		log_error "Invalid $module selection"
+		exit 1
+	}
+	IFS=, read -r -a requested <<< "$3"
+	selected=()
+	for item in "${BREW_ITEMS[@]}"; do
+		parse_brew_item "$item" || continue
+		is_item_enabled_for_mode "$mode" "$BREW_ITEM_TYPE" || continue
+		if [[ ,$3, == *",$BREW_ITEM_TYPE:$BREW_ITEM_NAME,"* ]]; then
+			selected+=("$item")
+		fi
+	done
+	if (( ${#selected[@]} != ${#requested[@]} )); then
+		log_error "Unknown, duplicate or out-of-mode $module package"
+		exit 1
+	fi
+	BREW_ITEMS=("${selected[@]}")
+fi
 
 target_count=0
 for item in "${BREW_ITEMS[@]}"; do
@@ -204,7 +226,7 @@ for item in "${BREW_ITEMS[@]}"; do
 	label=$BREW_ITEM_TYPE
 	case "$module" in
 	claude) label="Claude $label" ;;
-	codex) label="Codex $label" ;;
+	chatgpt) label="ChatGPT $label" ;;
 	esac
 	if ! run_item "$BREW_ITEM_NAME ($label)" install_item "$BREW_ITEM_TYPE" "$BREW_ITEM_NAME"; then
 		continue

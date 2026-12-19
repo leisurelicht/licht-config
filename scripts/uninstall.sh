@@ -6,8 +6,10 @@ script_dir=$(
 )
 # shellcheck source=lib/log.sh
 source "${script_dir}/lib/log.sh"
-# shellcheck source=lib/codex.sh
-source "${script_dir}/lib/codex.sh"
+# shellcheck source=lib/environment.sh
+source "$script_dir/lib/environment.sh" || exit 1
+# shellcheck source=lib/chatgpt.sh
+source "${script_dir}/lib/chatgpt.sh"
 
 repo_root=$(
 	cd "${script_dir}/.." || exit
@@ -17,8 +19,8 @@ repo_root=$(
 source "${repo_root}/apps/base_lists.sh" || exit 1
 # shellcheck source=../apps/claude_lists.sh
 source "${repo_root}/apps/claude_lists.sh" || exit 1
-# shellcheck source=../apps/codex_lists.sh
-source "${repo_root}/apps/codex_lists.sh" || exit 1
+# shellcheck source=../apps/chatgpt_lists.sh
+source "${repo_root}/apps/chatgpt_lists.sh" || exit 1
 
 fail() {
 	log_error "$1"
@@ -44,10 +46,11 @@ config_path="${repo_root}"
 print_usage() {
 	cat <<'EOF'
 Usage:
-  ./scripts/uninstall.sh --apps <all|base|claude|codex> [base_mode]
+  ./scripts/uninstall.sh --apps <all|base|claude|chatgpt> [base_mode]
+  ./scripts/uninstall.sh --apps <base|claude|chatgpt> all <type:name,...>
       Remove selected app modules. Keep shared RTK installed.
 
-  ./scripts/uninstall.sh --conf <all|zsh|tmux|vim|neovim|ghostty|codex>
+  ./scripts/uninstall.sh --conf <all|zsh|tmux|vim|neovim|ghostty|chatgpt>
       Remove managed links and restore backups. Ghostty also removes the
       Homebrew cask if this checkout installed it for this user.
 
@@ -60,9 +63,9 @@ Usage:
   ./scripts/uninstall.sh --apps claude
       Uninstall Claude Code, remove managed RTK and Dippy hooks and uninstall unused Dippy.
 
-  ./scripts/uninstall.sh --apps codex
-      Uninstall Codex CLI and app, remove the managed RTK hook and restore previous files.
-      Use --conf codex to restore the configuration alone.
+  ./scripts/uninstall.sh --apps chatgpt
+      Uninstall Codex CLI and ChatGPT, remove the managed RTK hook and restore previous files.
+      Use --conf chatgpt to restore the configuration alone.
 
 Options:
   base_mode   all (default) | formula | cask, applies only to base
@@ -71,6 +74,8 @@ Options:
 Examples:
   ./scripts/uninstall.sh --conf zsh
   ./scripts/uninstall.sh --apps base cask
+  ./scripts/uninstall.sh --apps chatgpt all cask:chatgpt
+  ./scripts/uninstall.sh --apps base all formula:wget,cask:obsidian
   ./scripts/uninstall.sh --apps claude
 EOF
 }
@@ -180,13 +185,34 @@ uninstall_apps() {
 	case "$app" in
 	"") print_usage; exit 0 ;;
 	base|all) ;;
-	claude|codex) [[ $# -eq 1 ]] || fail "Base mode only applies to base or all" ;;
+	claude|chatgpt) [[ $# -eq 1 || ( $# -eq 3 && $2 == all ) ]] || fail "Use all followed by an explicit package list" ;;
 	*) fail "Unknown apps parameter: $app" ;;
 	esac
 
-	[[ $# -le 2 ]] || fail "Too many app arguments"
+	# Validate the entire explicit selection before removing any package.
 	is_valid_brew_mode "$mode" || fail "Unknown base mode: $mode"
 	has brew || fail "[ brew ] is not installed."
+	local item requested selected=() available
+	if (( $# > 2 )); then
+		[[ $app != all && $# == 3 && $3 =~ ^(formula|cask):[a-zA-Z0-9@+._-]+(,(formula|cask):[a-zA-Z0-9@+._-]+)*$ ]] || fail "Invalid package selection"
+		IFS=, read -r -a requested <<< "$3"
+		case $app in
+		base) available=("${BASE_BREW_ITEMS[@]}") ;;
+		claude) available=("${CLAUDE_BREW_ITEMS[@]}") ;;
+		chatgpt) available=("${CHATGPT_BREW_ITEMS[@]}") ;;
+		esac
+		for item in "${available[@]}"; do
+			parse_brew_item "$item" || fail "Invalid $app item: $item"
+			[[ $mode == all || $mode == "$BREW_ITEM_TYPE" ]] || continue
+			[[ $BREW_ITEM_NAME != rtk ]] || continue
+			if [[ ,$3, == *",$BREW_ITEM_TYPE:$BREW_ITEM_NAME,"* ]]; then
+				selected+=("$item")
+			fi
+		done
+		(( ${#selected[@]} == ${#requested[@]} )) || fail "Invalid or protected $app package"
+		uninstall_brew_items "$app" "$mode" "${selected[@]}"
+		return
+	fi
 	if [[ $app == base || $app == all ]]; then
 		uninstall_brew_items base "$mode" "${BASE_BREW_ITEMS[@]}"
 	fi
@@ -194,9 +220,9 @@ uninstall_apps() {
 		python3 "$script_dir/lib/hooks.py" uninstall claude || fail "Cannot safely remove the Claude RTK hook"
 		uninstall_brew_items claude all "${CLAUDE_BREW_ITEMS[@]}"
 	fi
-	if [[ $app == codex || $app == all ]]; then
-		python3 "$script_dir/lib/hooks.py" uninstall codex || fail "Cannot safely remove the Codex RTK hook"
-		uninstall_brew_items codex all "${CODEX_BREW_ITEMS[@]}"
+	if [[ $app == chatgpt || $app == all ]]; then
+		python3 "$script_dir/lib/hooks.py" uninstall chatgpt || fail "Cannot safely remove the Codex RTK hook"
+		uninstall_brew_items chatgpt all "${CHATGPT_BREW_ITEMS[@]}"
 	fi
 }
 
@@ -257,9 +283,9 @@ move_path() {
 	fi
 }
 
-uninstall_codex_link() {
+uninstall_chatgpt_link() {
 	local source_path=$1 target_path=$2 backup_path=$3
-	if ! codex_link_matches "${source_path}" "${target_path}"; then
+	if ! chatgpt_link_matches "${source_path}" "${target_path}" "$config_path"; then
 		log_info "Skip unmanaged or absent path [ ${target_path} ]."
 		return 0
 	fi
@@ -328,8 +354,8 @@ apps)
 	log_section "Uninstall apps: ${secondary:-all}"
 	shift
 	uninstall_apps "$@"
-	if [[ $secondary == codex || $secondary == all ]]; then
-		set -- codex
+	if [[ $# -le 2 && ( $secondary == chatgpt || $secondary == all ) ]]; then
+		set -- chatgpt
 	else
 		log_ok "Uninstall completed in $((SECONDS - SCRIPT_START_SECONDS))s"
 		exit 0
@@ -342,7 +368,7 @@ apps)
 	;;
 esac
 
-commands=("all" "zsh" "tmux" "vim" "neovim" "ghostty" "codex")
+commands=("all" "zsh" "tmux" "vim" "neovim" "ghostty" "chatgpt")
 command_found=0
 for command in "${commands[@]}"; do
 	if [[ "${command}" == "${1}" ]]; then
@@ -357,14 +383,14 @@ if [[ ${command_found} -ne 1 ]]; then
 	exit 1
 fi
 
-if [[ "${1}" == "all" || "${1}" == "codex" ]]; then
-	log_section "Uninstall config: codex"
-	for_each_codex_link uninstall_codex_link "${config_path}" || exit 1
+if [[ "${1}" == "all" || "${1}" == "chatgpt" ]]; then
+	log_section "Uninstall config: chatgpt"
+	for_each_chatgpt_link uninstall_chatgpt_link "${config_path}" || exit 1
 fi
 
 if [[ "${1}" == "all" || "${1}" == "tmux" ]]; then
 	log_section "Uninstall config: tmux"
-	if [ -h ~/.tmux.conf ]; then
+	if environment_link_matches "$config_path" .tmux.conf; then
 		log_info "Remove tmux config file"
 		remove_path ~/.tmux.conf "tmux config file"
 
@@ -389,7 +415,7 @@ fi
 
 if [[ "${1}" == "all" || "${1}" == "vim" ]]; then
 	log_section "Uninstall config: vim"
-	if [ -h ~/.vimrc ]; then
+	if environment_link_matches "$config_path" .vimrc; then
 		log_info "Uninstall vim"
 	else
 		log_warn "No vim"
@@ -398,7 +424,7 @@ if [[ "${1}" == "all" || "${1}" == "vim" ]]; then
 		fi
 	fi
 
-	if [ -h ~/.vimrc ]; then
+	if environment_link_matches "$config_path" .vimrc; then
 		log_info "Remove vimrc"
 		remove_path ~/.vimrc "vim config file"
 
@@ -420,7 +446,7 @@ if [[ "${1}" == "all" || "${1}" == "neovim" ]]; then
 	log_section "Uninstall config: neovim"
 	nvim_backup_path=$(first_existing_backup_path "${config_path}/backups/nvim.bak" "${config_path}/backups/nvim_bak")
 
-	if [ -h ~/.config/nvim ]; then
+	if environment_link_matches "$config_path" .config/nvim; then
 		log_info "Uninstall neovim"
 	else
 		log_warn "No neovim"
@@ -429,7 +455,7 @@ if [[ "${1}" == "all" || "${1}" == "neovim" ]]; then
 		fi
 	fi
 
-	if [ -h ~/.config/nvim ]; then
+	if environment_link_matches "$config_path" .config/nvim; then
 		log_info "Remove nvim config"
 		remove_path ~/.config/nvim "neovim config directory" -r
 
@@ -449,16 +475,7 @@ fi
 
 if [[ "${1}" == "all" || "${1}" == "zsh" ]]; then
 	log_section "Uninstall config: zsh"
-	if [ -h ~/.zshrc ]; then
-		log_info "Uninstall zsh"
-	else
-		log_warn "No zsh"
-		if [[ "${1}" == "zsh" ]]; then
-			exit 0
-		fi
-	fi
-
-	if [ -h ~/.zshrc ]; then
+	if environment_link_matches "$config_path" .zshrc; then
 		log_info "Remove zshrc"
 		remove_path ~/.zshrc "zsh config file"
 
@@ -466,17 +483,6 @@ if [[ "${1}" == "all" || "${1}" == "zsh" ]]; then
 			log_step "Move zshrc file back"
 			if [[ ! -f ~/.zshrc ]]; then
 				move_path "${config_path}/backups/zshrc.bak" ~/.zshrc "zsh backup"
-			fi
-		fi
-
-		log_info "Remove P10k config"
-		if [ -h ~/.p10k.zsh ]; then
-			remove_path ~/.p10k.zsh "p10k config file"
-		fi
-		if [[ -f "${config_path}/backups/p10k.zsh.bak" ]]; then
-			log_step "Move P10k config file back"
-			if [[ ! -f ~/.p10k.zsh ]]; then
-				move_path "${config_path}/backups/p10k.zsh.bak" ~/.p10k.zsh "p10k backup"
 			fi
 		fi
 
@@ -489,6 +495,12 @@ if [[ "${1}" == "all" || "${1}" == "zsh" ]]; then
 
 		log_ok "Uninstall zsh config success"
 	fi
+	if environment_link_matches "$config_path" .p10k.zsh; then
+		remove_path ~/.p10k.zsh "p10k config file"
+		if [[ -f "$config_path/backups/p10k.zsh.bak" && ! -e ~/.p10k.zsh && ! -L ~/.p10k.zsh ]]; then
+			move_path "$config_path/backups/p10k.zsh.bak" ~/.p10k.zsh "p10k backup"
+		fi
+	fi
 fi
 
 if [[ "${1}" == "all" || "${1}" == "ghostty" ]]; then
@@ -500,7 +512,7 @@ if [[ "${1}" == "all" || "${1}" == "ghostty" ]]; then
 	fi
 
 	target="$HOME/.config/ghostty"
-	if [[ -L $target && $(readlink "$target") == "$config_path/configs/ghostty" ]]; then
+	if environment_link_matches "$config_path" .config/ghostty; then
 		remove_path "$target" "Ghostty symlink"
 		ghostty_backup_path=$(first_existing_backup_path "$config_path/backups/ghostty.bak" "$config_path/backups/ghostty_bak")
 		if [[ -n $ghostty_backup_path ]]; then

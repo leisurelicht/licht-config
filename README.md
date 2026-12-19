@@ -43,7 +43,7 @@
 
 ## Maintenance status
 
-- Active: `configs/zsh`, `configs/tmux`, `configs/vi/vim`, `configs/ghostty`, `configs/codex`, `apps/`, `scripts/`, `scripts/install.sh`, `scripts/uninstall.sh`
+- Active: `configs/zsh`, `configs/tmux`, `configs/vi/vim`, `configs/ghostty`, `configs/chatgpt`, `apps/`, `scripts/`, `scripts/install.sh`, `scripts/uninstall.sh`
 - Frozen: `configs/vi/nvim` (submodule)
 
 ## File structure
@@ -55,7 +55,7 @@
 ├── scripts // script implementations and shared shell libs
 ├── LICENSE
 ├── README.md
-└── configs // tmux, vim, neovim, zsh, ghostty and codex configuration
+└── configs // tmux, vim, neovim, zsh, ghostty and chatgpt configuration
 ```
 
 ## Quick Start
@@ -89,39 +89,58 @@ git submodule update --init --recursive
 ./launcher.sh
 ```
 
-Choose `Install` or `Uninstall`, then select `Apps only`, `Environment only` or `All`. In the Launcher, `All` opens both selection screens with the defaults below. Press Space to toggle a component and `b` to change Base mode. Review the commands before confirming.
+Choose `Install` or `Uninstall`, then select `Apps only`, `Environment only` or `All`. In the Launcher, `All` opens both selection screens with the defaults below. Press Space to toggle a component and `b` to change Base mode. Selecting a module expands its package list. Deselecting it collapses the list and preserves your picks for this session. The marks reflect Homebrew records when the Apps screen opens (● installed, ○ absent, ? unavailable). RTK is shared across modules. Preview groups selected packages by module, counts shared RTK once and lists selected Environment configurations by name. Use ↑/↓ to page through long lists, `c` to inspect commands and configuration paths, ← to edit, or Enter to continue to confirmation.
+
+For installation or removal, highlight Base, Claude or ChatGPT and press `p` to enable that module and edit its grid. Use arrows to move, Space to toggle a package, `a` to select or clear all visible packages in that module, and Enter to return. Mode changes preserve picks. Only visible selections are processed, and an empty selection skips the module.
+
+- Install preselects only missing packages.
+- Uninstall shows only packages Homebrew reports as installed and starts with **nothing checked**. Shared RTK is protected and omitted. The Launcher always passes the exact selection, even after selecting all.
+- Direct CLI calls without a package list still apply to the entire mode. For example, `./scripts/uninstall.sh --apps base all formula:wget,cask:obsidian` limits removal to those two packages.
+
+| 快捷键 | 操作 |
+| ------- | ----- |
+| `Space` | 勾选或取消 |
+
+Environment uses [this checkout’s symlinks](scripts/lib/environment.sh) to determine configuration status, independently of Homebrew. Install preselects missing configurations (○), including Neovim and Ghostty. Installed (●), partial Zsh (◐) and existing personal or third-party configurations (◇) start unchecked. Uninstall shows only configurations with managed links and starts unchecked. With Apps selected, you can continue without choosing an Environment item.
 
 | Screen | Component | Selected by default | Installs |
 | --- | --- | --- | --- |
-| Apps | `base` | Yes | Common CLI tools and applications |
-| Apps | `claude` | No | Claude Code, Dippy with a Bash hook, and RTK setup for Claude |
-| Apps | `codex` | No | Codex CLI and desktop app, RTK setup for Codex, and personal config links |
-| Environment | `zsh`, `tmux`, `vim` | Yes | Shell, multiplexer and editor configuration with dependencies |
-| Environment | `neovim` | No | Neovim configuration and dependencies |
-| Environment | `ghostty` | No | Ghostty configuration and the macOS cask |
+| Apps | Base | Yes | Common CLI tools and applications |
+| Apps | Claude | No | Claude Code, Dippy with a Bash hook, and RTK setup for Claude |
+| Apps | ChatGPT | No | Codex CLI, ChatGPT desktop app and RTK setup for Codex |
+| Environment | `zsh`, `tmux`, `vim` | If missing on install | Shell, multiplexer and editor configuration with dependencies |
+| Environment | `neovim` | If missing on install | Neovim configuration and dependencies |
+| Environment | `ghostty` | If missing on install | Ghostty configuration and the macOS cask |
 
 ### Command line
+
+The `chatgpt` module includes the ChatGPT desktop app and Codex CLI. Use `./scripts/install.sh --apps chatgpt all cask:codex` for just the CLI.
 
 Base mode (`all`, `formula` or `cask`) filters only the Base list and defaults to `all`. For example, `--apps all formula` includes Base formulae and both complete assistant modules.
 
 | Command | Scope |
 | --- | --- |
+| `./scripts/install.sh --apps base all formula:wget,cask:obsidian` | Only the listed Base packages |
 | `./scripts/install.sh --apps base formula` | Base formulae only |
 | `./scripts/install.sh --apps base cask` | Base casks only |
+| `./scripts/install.sh --apps claude all formula:dippy` | Dippy and its Claude hook only |
+| `./scripts/install.sh --apps chatgpt all cask:chatgpt` | ChatGPT only |
 | `./scripts/install.sh --apps claude` | Claude module |
-| `./scripts/install.sh --apps codex` | Codex module, including personal links |
+| `./scripts/install.sh --apps chatgpt` | ChatGPT module, including personal links |
 | `./scripts/install.sh --apps all` | All three Apps modules, including both assistants |
-| `./scripts/install.sh --conf codex` | Personal Codex links only |
+| `./scripts/install.sh --conf chatgpt` | Personal Codex links only |
 | `./scripts/install.sh --conf all` | All Environment components plus the Codex links |
 | `./scripts/install.sh all` | All apps and configurations, including optional components |
 
 Use `./scripts/install.sh --dry-run --apps all` to preview the app installers. To uninstall a component, use the same arguments with `./scripts/uninstall.sh`.
 
+The Launcher [Run panel](scripts/lib/run_output.py) keeps progress, command counts and the current command above a scrolling log area. Resizing the terminal recenters the panel and redraws recent logs without restarting the command. During execution, press ↑ to browse earlier output (`History`) while commands keep running. Press ↓ to reach the bottom and resume following new output (`Live`). Other input goes to the command with terminal echo disabled. After the run finishes, use ↑/↓ to scroll through all commands and their output. Press Enter to exit and delete the temporary log. Redirected output, dumb terminals and systems without Python 3 use the original command output.
+
 Install continues after individual Homebrew failures. [The shared reporter](scripts/lib/failures.sh) combines package, tap, post-install and configuration errors into one report. The final screen counts top-level commands and lists failed packages with the failing step and diagnostic. A failed run exits with status 1. Uninstall stops on the first failed command.
 
 ### Assistant hooks
 
-Base includes the RTK formula and leaves assistant settings alone. Selecting Claude or Codex ensures RTK is available even when Base is unchecked. [The hook helper](scripts/lib/hooks.py) requires Python 3.8+. It runs `rtk init` in a temporary home and imports just the generated Bash hook. This keeps RTK from writing through personal instruction links.
+Base includes the RTK formula and leaves assistant settings alone. Selecting RTK in Claude or ChatGPT configures its hook for that assistant. Selecting Dippy manages its Claude hook. Package selections leave Codex personal links and unrelated hooks alone. Use `--conf chatgpt` for links, or omit the package list for full module setup or removal. [The hook helper](scripts/lib/hooks.py) requires Python 3.8+. It runs `rtk init` in a temporary home and imports just the generated Bash hook. This keeps RTK from writing through personal instruction links.
 
 | Hook | Settings file | Backup directory |
 | --- | --- | --- |
@@ -135,26 +154,28 @@ Keep the backups until uninstall. Uninstall restores unchanged settings or remov
 
 Selecting `claude` installs Claude Code and enables Dippy to approve matching Bash commands automatically through a `PreToolUse` hook. If you had already configured Dippy, uninstall leaves your hook and its package in place.
 
-### Codex
+### Codex CLI configuration
 
-Edit [configs/codex](configs/codex/) to version personal instructions, prompts and skills. Choose `codex` in Apps for a full installation. To manage just the links and backups on an existing setup, run the following commands from this checkout.
+Edit [configs/chatgpt](configs/chatgpt/) to version personal instructions, prompts and skills. Run `./scripts/install.sh --apps chatgpt` for a full installation. To manage just the links and backups on an existing setup, run the following commands from this checkout.
 
 ```bash
-./scripts/install.sh --dry-run --conf codex
-./scripts/install.sh --conf codex
-./scripts/uninstall.sh --conf codex
+./scripts/install.sh --dry-run --conf chatgpt
+./scripts/install.sh --conf chatgpt
+./scripts/uninstall.sh --conf chatgpt
 ```
 
 | Source | Home link |
 | --- | --- |
-| `configs/codex/{AGENTS,RTK,prompts}.md` | Same filenames in `~/.codex/` |
-| `configs/codex/commands/commit.md` | `~/.codex/commands/commit.md` and `~/.agents/commands/commit.md` |
-| `configs/codex/skills/{git-commit,cpw}` | Individual directories in `~/.agents/skills/` |
-| `configs/codex/skills/review-verification-protocol` | `~/.codex/skills/review-verification-protocol` |
+| `configs/chatgpt/{AGENTS,RTK,prompts}.md` | Same filenames in `~/.codex/` |
+| `configs/chatgpt/commands/commit.md` | `~/.codex/commands/commit.md` and `~/.agents/commands/commit.md` |
+| `configs/chatgpt/skills/{git-commit,cpw}` | Individual directories in `~/.agents/skills/` |
+| `configs/chatgpt/skills/review-verification-protocol` | `~/.codex/skills/review-verification-protocol` |
+
+New links point to `configs/chatgpt/`. The relative symlink `configs/codex -> chatgpt` keeps existing links working without reinstallation. Both forms use the same backups.
 
 Existing files and skill directories move to the ignored `backups/codex/` and `backups/agents/` trees. Reinstalling preserves the first backup. Uninstall restores it only when the link still points to this checkout.
 
-The [link list](scripts/lib/codex.sh) leaves credentials, `config.toml`, history, memory and third-party skills on each machine. Keep project instructions in their own repositories. [Prompt examples](configs/codex/prompts.md) are for manual use.
+The [link list](scripts/lib/chatgpt.sh) leaves credentials, `config.toml`, history, memory and third-party skills on each machine. Keep project instructions in their own repositories. [Prompt examples](configs/chatgpt/prompts.md) are for manual use.
 
 ### Zsh
 
@@ -348,7 +369,7 @@ Select `ghostty` in Environment to link `configs/ghostty` to `~/.config/ghostty`
 
 ### Helper scripts
 
-[The Homebrew installer](scripts/brew.sh) reads the [Base](apps/base_lists.sh), [Claude](apps/claude_lists.sh) and [Codex](apps/codex_lists.sh) package lists. Use the main installer for complete module setup.
+[The Homebrew installer](scripts/brew.sh) reads the [Base](apps/base_lists.sh), [Claude](apps/claude_lists.sh) and [ChatGPT](apps/chatgpt_lists.sh) package lists. Use the main installer for complete module setup.
 
 ```bash
 ./scripts/brew.sh formula base

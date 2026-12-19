@@ -86,9 +86,28 @@ def encode(data):
     return (json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode()
 
 
-def main(action, name):
-    if name not in ("claude", "codex", "dippy") or action not in ("install", "uninstall"):
-        raise ValueError("expected install|uninstall and claude|codex|dippy")
+def preserve_claude_baseline(name, original, entry):
+    # When the first hook is removed first, the second hook's snapshot still
+    # contains it. Carry forward the original bytes only for an exact match.
+    other = "rtk-claude" if name == "dippy" else "dippy"
+    snapshot = ROOT / "backups" / other / HOME_ID / "settings.json.before"
+    if snapshot.is_symlink():
+        raise ValueError("refusing to replace a symlink")
+    if not snapshot.exists():
+        return
+    expected = parse(original)
+    groups = expected.setdefault("hooks", {}).setdefault("PreToolUse", [])
+    index = next((i for i, group in enumerate(groups) if group == DIPPY), len(groups))
+    groups.insert(index, entry)
+    if snapshot.read_bytes() == encode(expected):
+        write(snapshot, original or b"")
+
+
+def main(action, module):
+    if module not in ("claude", "chatgpt", "dippy") or action not in ("install", "uninstall"):
+        raise ValueError("expected install|uninstall and claude|chatgpt|dippy")
+    # RTK targets Codex CLI. Preserve its hook path and existing backup identity.
+    name = "codex" if module == "chatgpt" else module
     tool = "dippy" if name == "dippy" else "rtk"
     label = "dippy" if name == "dippy" else f"rtk-{name}"
     relative = Path(".codex/hooks.json" if name == "codex" else ".claude/settings.json")
@@ -126,6 +145,8 @@ def main(action, name):
         before = parse(original)
         entry = DIPPY if tool == "dippy" else json.loads(saved_entry.read_bytes())
         if groups.count(entry) == 1:
+            if name in ("claude", "dippy"):
+                preserve_claude_baseline(name, original, entry)
             groups.remove(entry)
             if not groups and "PreToolUse" not in before.get("hooks", {}):
                 del data["hooks"]["PreToolUse"]

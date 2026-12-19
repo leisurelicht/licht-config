@@ -18,7 +18,7 @@ This repo is primarily a symlink-based config installer:
 ├── apps/
 │   ├── base_lists.sh
 │   ├── claude_lists.sh
-│   └── codex_lists.sh
+│   └── chatgpt_lists.sh
 ├── scripts/
 │   ├── brew.sh
 │   ├── install.sh
@@ -26,12 +26,14 @@ This repo is primarily a symlink-based config installer:
 │   ├── check.sh
 │   ├── for_claude.sh
 │   └── lib/
-│       ├── codex.sh
+│       ├── chatgpt.sh
+│       ├── environment.sh
 │       ├── failures.sh
 │       ├── hooks.py
-│       └── log.sh
+│       ├── log.sh
+│       └── run_output.py
 ├── configs/
-│   ├── codex/        # personal instructions, prompts and skills
+│   ├── chatgpt/      # personal instructions, prompts and skills
 │   ├── ghostty/
 │   ├── tmux/
 │   ├── vi/
@@ -51,22 +53,22 @@ This repo is primarily a symlink-based config installer:
 ./launcher.sh
 ./scripts/install.sh all
 ./scripts/install.sh --apps <base|all> [all|formula|cask]
-./scripts/install.sh --apps <claude|codex>
-./scripts/install.sh --conf <all|zsh|tmux|vim|neovim|ghostty|codex>
+./scripts/install.sh --apps <claude|chatgpt>
+./scripts/install.sh --conf <all|zsh|tmux|vim|neovim|ghostty|chatgpt>
 ./scripts/uninstall.sh all
 ./scripts/uninstall.sh --apps <base|all> [all|formula|cask]
-./scripts/uninstall.sh --apps <claude|codex>
-./scripts/uninstall.sh --conf <all|zsh|tmux|vim|neovim|ghostty|codex>
+./scripts/uninstall.sh --apps <claude|chatgpt>
+./scripts/uninstall.sh --conf <all|zsh|tmux|vim|neovim|ghostty|chatgpt>
 ```
 
-The optional mode filters only Base, even with `--apps all`. Installing Base can install RTK, but only the Claude and Codex modules initialize it. Keep the shared RTK package on uninstall.
+The optional mode filters only Base, even with `--apps all`. Installing Base can install RTK, but only the Claude and ChatGPT modules initialize it. Keep the shared RTK package on uninstall.
 
-The Launcher defaults to `base` in Apps and `zsh`, `tmux`, `vim` in Environment. Keep `claude`, `codex`, `neovim` and `ghostty` opt-in for installation. Environment never selects Codex. CLI `--conf codex` still manages links alone and `--conf all` includes them. On macOS only remove the Ghostty cask if this checkout installed it.
+The Launcher defaults to `base` in Apps. Keep `claude` and `chatgpt` opt-in. Environment preselects missing configurations only. Uninstall lists only configurations with managed links and starts unchecked. Keep the link checks in `scripts/lib/environment.sh` consistent with the installer. Environment never selects ChatGPT. CLI `--conf chatgpt` still manages links alone and `--conf all` includes them. On macOS only remove the Ghostty cask if this checkout installed it.
 
 ### Helper scripts
 
 ```bash
-./scripts/brew.sh [all|formula|cask] [base|claude|codex]
+./scripts/brew.sh [all|formula|cask] [base|claude|chatgpt]
 ./scripts/check.sh
 ./scripts/for_claude.sh # compatibility shortcut
 ```
@@ -79,7 +81,8 @@ bash -n launcher.sh
 bash -n scripts/install.sh
 bash -n scripts/uninstall.sh
 bash -n scripts/check.sh
-bash -n scripts/lib/codex.sh
+bash -n scripts/lib/chatgpt.sh
+bash -n scripts/lib/environment.sh
 bash -n scripts/lib/failures.sh
 for file in scripts/brew.sh scripts/for_claude.sh apps/*_lists.sh; do bash -n "$file" || exit 1; done
 ./scripts/check.sh
@@ -107,12 +110,14 @@ These mappings are the core contract of the repo. When changing paths, update th
 | `configs/vi/vim/vimrc` | `~/.vimrc` |
 | `configs/vi/nvim` | `~/.config/nvim` |
 | `configs/ghostty` | `~/.config/ghostty` |
-| `configs/codex/{AGENTS,RTK,prompts}.md` | Same filenames in `~/.codex/` |
-| `configs/codex/commands/commit.md` | `~/.codex/commands/commit.md` and `~/.agents/commands/commit.md` |
-| `configs/codex/skills/{git-commit,cpw}` | Individual directories in `~/.agents/skills/` |
-| `configs/codex/skills/review-verification-protocol` | `~/.codex/skills/review-verification-protocol` |
+| `configs/chatgpt/{AGENTS,RTK,prompts}.md` | Same filenames in `~/.codex/` |
+| `configs/chatgpt/commands/commit.md` | `~/.codex/commands/commit.md` and `~/.agents/commands/commit.md` |
+| `configs/chatgpt/skills/{git-commit,cpw}` | Individual directories in `~/.agents/skills/` |
+| `configs/chatgpt/skills/review-verification-protocol` | `~/.codex/skills/review-verification-protocol` |
 
-Keep the Codex link list in `scripts/lib/codex.sh`. Link only the listed files and individual skills. Credentials, runtime configuration, third-party packages, memories and sessions stay outside Git. Use `./scripts/check.sh` to test installation and restoration against a temporary home directory.
+Keep the relative symlink `configs/codex -> chatgpt` for existing installations. New links use `configs/chatgpt/`. Preserve backup paths derived from the home targets.
+
+Keep the Codex CLI link list in `scripts/lib/chatgpt.sh`. Link only the listed files and individual skills. Credentials, runtime configuration, third-party packages, memories and sessions stay outside Git. Use `./scripts/check.sh` to test installation and restoration against a temporary home directory.
 
 Backup location:
 - repo backup directory: `backups/`
@@ -120,6 +125,8 @@ Backup location:
 ## High-Frequency Change Areas
 
 Manage RTK and Dippy Bash hooks via `scripts/lib/hooks.py` (Python 3.8+). Run RTK initialization in a temporary home and merge only its generated Bash hook into `~/.claude/settings.json` or `~/.codex/hooks.json`. Protect linked instructions from writes. Preserve existing hooks, back up changes per home under `backups/{rtk-claude,rtk-codex,dippy}/`, and remove only managed entries on uninstall. Test with a temporary HOME and repo copy.
+
+Keep live terminal log formatting in `scripts/lib/run_output.py`. Preserve command exit codes, interactive stdin and redirected output.
 
 Use `scripts/lib/failures.sh` for batch install errors. Only the outermost caller prints the report. Test with mock Homebrew in `./scripts/check.sh`.
 
@@ -227,7 +234,7 @@ Add `type:name[:tap]` entries to the relevant list and preserve the order of unr
 | --- | --- | --- |
 | Base | `apps/base_lists.sh` | `BASE_BREW_ITEMS` |
 | Claude | `apps/claude_lists.sh` | `CLAUDE_BREW_ITEMS` |
-| Codex | `apps/codex_lists.sh` | `CODEX_BREW_ITEMS` |
+| ChatGPT | `apps/chatgpt_lists.sh` | `CHATGPT_BREW_ITEMS` |
 
 Keep the Ghostty cask with the Environment setup in `scripts/install.sh`.
 

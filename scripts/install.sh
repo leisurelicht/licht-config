@@ -6,8 +6,8 @@ script_dir=$(
 )
 # shellcheck source=lib/log.sh
 source "${script_dir}/lib/log.sh"
-# shellcheck source=lib/codex.sh
-source "${script_dir}/lib/codex.sh"
+# shellcheck source=lib/chatgpt.sh
+source "${script_dir}/lib/chatgpt.sh"
 
 repo_root=$(
 	cd "${script_dir}/.." || exit
@@ -210,15 +210,15 @@ ensure_dir_symlink() {
 	fi
 }
 
-check_codex_link() {
+check_chatgpt_link() {
 	local source_path=$1 target_path=$2 backup_path=$3
 	local required="${source_path}"
-	if [[ "${source_path}" == "${config_path}/configs/codex/skills/"* ]]; then
+	if [[ "${source_path}" == "${config_path}/configs/chatgpt/skills/"* ]]; then
 		required="${source_path}/SKILL.md"
 	fi
 	[[ -f "${required}" ]] || fail "Missing Codex source [ ${required} ]."
 
-	if codex_link_matches "${source_path}" "${target_path}"; then
+	if chatgpt_link_matches "${source_path}" "${target_path}" "$config_path"; then
 		return 0
 	fi
 	if [[ "${source_path}" -ef "${target_path}" ]]; then
@@ -231,7 +231,7 @@ check_codex_link() {
 
 install_managed_link() {
 	local source_path=$1 target_path=$2 backup_path=$3 saved=0
-	if codex_link_matches "${source_path}" "${target_path}"; then
+	if chatgpt_link_matches "${source_path}" "${target_path}" "$config_path"; then
 		log_ok "Already linked [ ${target_path} ]."
 		return 0
 	fi
@@ -492,15 +492,16 @@ log_root_path_once() {
 print_usage() {
 	cat <<'EOF'
 Usage:
-  ./scripts/install.sh [--dry-run] --apps <all|base|claude|codex> [base_mode]
+  ./scripts/install.sh [--dry-run] --apps <all|base|claude|chatgpt> [base_mode]
+  ./scripts/install.sh [--dry-run] --apps <base|claude|chatgpt> all <type:name,...>
       base installs common packages without assistant setup.
       claude installs Claude Code, Dippy and the Claude RTK hook.
-      codex installs Codex CLI and app, the RTK hook and personal links.
+      chatgpt installs Codex CLI and ChatGPT, the RTK hook and personal links.
       all includes all three modules. Only Base uses the optional mode.
 
-  ./scripts/install.sh [--dry-run] --conf <all|zsh|tmux|vim|neovim|ghostty|codex>
+  ./scripts/install.sh [--dry-run] --conf <all|zsh|tmux|vim|neovim|ghostty|chatgpt>
       Install selected settings and dependencies. On macOS Ghostty includes
-      the cask. Use --conf codex to link personal files without installing apps.
+      the cask. Use --conf chatgpt to link personal files without installing apps.
 
   ./scripts/install.sh [--dry-run] all
       Install all apps and configurations.
@@ -514,6 +515,8 @@ Arguments:
 
 Examples:
   ./scripts/install.sh --conf zsh
+  ./scripts/install.sh --apps chatgpt all cask:chatgpt
+  ./scripts/install.sh --apps base all formula:wget,cask:obsidian
   ./scripts/install.sh --apps base formula
   ./scripts/install.sh --apps claude
   ./scripts/install.sh all
@@ -557,36 +560,38 @@ parse_flags() {
 	ARGS=("$@")
 }
 
-install_codex_config() {
-	log_section "Install config: codex"
-	for_each_codex_link check_codex_link "$config_path" || return 1
-	for_each_codex_link install_managed_link "$config_path"
+install_chatgpt_config() {
+	log_section "Install config: chatgpt"
+	for_each_chatgpt_link check_chatgpt_link "$config_path" || return 1
+	for_each_chatgpt_link install_managed_link "$config_path"
 }
 
 install_apps() {
 	local app=$1 mode=${2:-all} module
 	case "$app" in
 	base|all) ;;
-	claude|codex) [[ $# -eq 1 ]] || fail "Base mode only applies to base or all" ;;
+	claude|chatgpt) [[ $# -eq 1 || ( $# -eq 3 && $2 == all ) ]] || fail "Use all followed by an explicit package list" ;;
 	*) fail "Unknown apps parameter: $app" ;;
 	esac
 	case "$mode" in
 	all|formula|cask) ;;
 	*) fail "Unknown base mode: $mode" ;;
 	esac
-	[[ $# -le 2 ]] || fail "Too many app arguments"
+	if (( $# > 2 )); then
+		[[ $app != all && $# == 3 && -n $3 ]] || fail "Invalid package selection"
+	fi
 
 	log_root_path_once
 	if [[ $os_name == Darwin && $platform_ready == 0 ]]; then
 		ensure_homebrew
 	fi
-	for module in base claude codex; do
+	for module in base claude chatgpt; do
 		[[ $app == all || $app == "$module" ]] || continue
 		[[ $module == base ]] || mode=all
 		log_section "Install apps: $module"
-		run_component "$module" run_cmd "$script_dir/brew.sh" "$mode" "$module" || :
-		if [[ $module == codex ]]; then
-			run_item "Codex configuration" install_codex_config || :
+		run_component "$module" run_cmd "$script_dir/brew.sh" "$mode" "$module" "${@:3}" || :
+		if [[ $module == chatgpt && $# -le 2 ]]; then
+			run_item "Codex configuration" install_chatgpt_config || :
 		fi
 	done
 }
@@ -683,7 +688,7 @@ else
 	exit 1
 fi
 
-commands=("all" "zsh" "tmux" "vim" "neovim" "ghostty" "codex")
+commands=("all" "zsh" "tmux" "vim" "neovim" "ghostty" "chatgpt")
 command_found=0
 for command in "${commands[@]}"; do
 	if [[ "${command}" == "${1}" ]]; then
@@ -699,9 +704,9 @@ if [[ ${command_found} -ne 1 ]]; then
 fi
 
 # The full app installation has already linked Codex once.
-if [[ $orig_primary != all && ( $1 == codex || $1 == all ) ]]; then
-	run_item "Codex configuration" install_codex_config || :
-	if [[ $1 == codex ]]; then
+if [[ $orig_primary != all && ( $1 == chatgpt || $1 == all ) ]]; then
+	run_item "Codex configuration" install_chatgpt_config || :
+	if [[ $1 == chatgpt ]]; then
 		if [[ $install_status -ne 0 ]]; then exit "$install_status"; fi
 		log_ok "Install completed in $((SECONDS - SCRIPT_START_SECONDS))s"
 		exit 0

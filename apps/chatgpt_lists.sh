@@ -1,7 +1,7 @@
 #!/bin/bash
 
-CODEX_BREW_ITEMS=(
+CHATGPT_BREW_ITEMS=(
 	"cask:codex"
-	"cask:codex-app"
+	"cask:chatgpt"
 	"formula:rtk"
 )
