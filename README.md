@@ -95,7 +95,7 @@ Choose `Install` or `Uninstall`, then select `Apps only`, `Environment only` or 
 
 For installation or removal, highlight Base, Claude or ChatGPT and press `p` to enable that module and edit its grid. Use arrows to move, Space to toggle a package, `a` to select or clear all visible packages in that module, and Enter to return. Mode changes preserve picks. Only visible selections are processed, and an empty selection skips the module.
 
-- Install preselects only missing packages. It also recognizes a standalone `ChatGPT.app` in `/Applications` or `~/Applications` as installed. The CLI keeps that copy even when ChatGPT is explicitly selected.
+- Install preselects missing packages and installed packages marked `! Trust only` in enabled modules. For the latter, confirmation runs only the individual `brew trust` command. Press `c` in Preview to review the exact commands. Enable Claude to include Dippy. A standalone `ChatGPT.app` in `/Applications` or `~/Applications` also counts as installed. The CLI keeps that copy even when ChatGPT is explicitly selected.
 - Uninstall shows only packages Homebrew reports as installed and starts with **nothing checked**. The Launcher hides RTK and `im-select` and always passes the exact selection, even after selecting all.
 - Module and full uninstalls keep RTK and `im-select` so assistant hooks and editor integrations can still use them. If an explicit CLI selection includes either package, the uninstaller rejects the entire selection before removing anything.
 - Direct CLI calls without a package list still apply to the entire mode. For example, `./scripts/uninstall.sh --apps base all formula:wget,cask:obsidian` limits removal to those two packages.
@@ -380,16 +380,17 @@ Select `ghostty` in Environment to link `configs/ghostty` to `~/.config/ghostty`
 
 [The Homebrew installer](scripts/brew.sh) reads the [Base](apps/base_lists.sh), [Claude](apps/claude_lists.sh) and [ChatGPT](apps/chatgpt_lists.sh) package lists. Use the main installer for complete module setup.
 
-Before installing a missing third-party package, the installers grant [Homebrew trust](https://docs.brew.sh/Tap-Trust) only for these individual items.
+The installers grant [Homebrew trust](https://docs.brew.sh/Tap-Trust) only for these individual items.
 
 | Component | Type | Package |
 | --- | --- | --- |
 | Base | Cask | `alexstrnik/browserino/browserino` |
 | Base | Cask | `wxtsky/tap/codeisland` |
+| Base | Cask | `lihaoyun6/tap/quickrecorder` |
 | Claude | Formula | `ldayton/dippy/dippy` |
 | Base, Vim and Neovim on macOS | Formula | `daipeihust/tap/im-select` |
 
-Existing installations and dry runs leave trust unchanged. If a trust request fails, the installer skips that package, reports the error and continues with the remaining items.
+The Apps installer checks the installed inventory against the read-only output of `brew untrust` without arguments. For installed packages explicitly listed as untrusted, it grants trust without reinstalling, upgrading or configuring hooks. Missing packages receive trust before installation. Dry runs and uninstall leave trust unchanged. If a trust request fails, the installer skips that package, reports the error and continues with the remaining items.
 
 ```bash
 ./scripts/brew.sh formula base

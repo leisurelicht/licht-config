@@ -448,9 +448,11 @@ package_status() {
 collect_packages() {
 	local module=$1 offset=$2
 	shift 2
-	local item kind name id
+	local item kind name id target
 	grid_ids=()
 	module_picks[module]=""
+	module_packages[module]=""
+	module_trust[module]=""
 	module_count[module]=0
 	formula_count=0
 	for item in "$@"; do
@@ -464,10 +466,16 @@ collect_packages() {
 		if [[ $ACTION == uninstall ]]; then
 			[[ $package_mark == '●' ]] || continue
 			is_protected_brew_item "$kind" "$name" && continue
+		elif [[ $package_mark == '●' && $item == *:*:* ]]; then
+			target=${item%%:::*}
+			target=${target#*:*:}/$name
+			if brew_item_needs_trust "$kind" "$target"; then
+				package_mark='!' package_color=$C_WARN
+			fi
 		fi
 		if [[ -z ${PACKAGE_DISABLED[id]:-} ]]; then
 			PACKAGE_DISABLED[id]=1
-			if [[ $package_mark == '○' ]]; then PACKAGE_DISABLED[id]=0; fi
+			if [[ $package_mark == '○' || $package_mark == '!' ]]; then PACKAGE_DISABLED[id]=0; fi
 		fi
 		grid_ids+=("$id")
 		grid_names[id]=$name
@@ -476,6 +484,11 @@ collect_packages() {
 		if [[ $module == 0 && $kind == formula ]]; then formula_count=$((formula_count + 1)); fi
 		if [[ ${PACKAGE_DISABLED[id]} == 0 ]]; then
 			module_picks[module]+="${module_picks[module]:+,}$kind:$name"
+			if [[ $package_mark == '!' ]]; then
+				module_trust[module]+="${module_trust[module]:+,}$kind:$target"
+			else
+				module_packages[module]+="${module_packages[module]:+,}$kind:$name"
+			fi
 			module_count[module]=$((module_count[module] + 1))
 		fi
 	done
@@ -505,7 +518,7 @@ print_status_legend() {
 
 print_package_legend() {
 	if [[ $ACTION == install ]]; then
-		print_status_legend "$C_OK" "● Installed" "$C_DIM" "○ Missing" "$C_WARN" "? Unknown"
+		print_status_legend "$C_OK" "● Installed" "$C_DIM" "○ Missing" "$C_WARN" "! Trust only" "$C_WARN" "? Unknown"
 	elif [[ $installed_formula == '?' || $installed_cask == '?' ]]; then
 		print_status_legend "$C_WARN" "Only confirmed installs are shown."
 	else
@@ -623,6 +636,10 @@ menu_apps_multi() {
 	# Keep this snapshot for Preview without another Homebrew query.
 	installed_formula=$(brew list --formula -1 2>/dev/null) || installed_formula='?'
 	installed_cask=$(brew list --cask -1 2>/dev/null) || installed_cask='?'
+	untrusted_items=""
+	if [[ $ACTION == install ]]; then
+		untrusted_items=$(brew_untrusted_items) || untrusted_items=""
+	fi
 	# Keep the uninstall inventory strictly limited to Homebrew records.
 	if [[ $ACTION == install && $installed_cask != '?' ]] && chatgpt_app_path >/dev/null; then
 		installed_cask+=$'\nchatgpt'
@@ -838,15 +855,24 @@ build_commands() {
 	COMMANDS=()
 
 	if [[ "${SCOPE}" == "all" || "${SCOPE}" == "apps" ]]; then
-		if ((APP_BASE && module_count[0])); then
-			local command="$script --apps base $BASE_MODE"
-			if [[ $ACTION == uninstall || ${module_count[0]} -lt ${module_total[0]} ]]; then
-				command+=" ${module_picks[0]}"
+		local enabled=("$APP_BASE" "$APP_CLAUDE" "$APP_CHATGPT") names=(base claude chatgpt)
+		local modes=("$BASE_MODE" all all) module command item targets
+		for module in 0 1 2; do
+			((enabled[module] && module_count[module])) || continue
+			# A trust-only selection must never fall through to installation or hook setup.
+			if [[ -n ${module_trust[module]} ]]; then
+				IFS=, read -r -a targets <<< "${module_trust[module]}"
+				for item in "${targets[@]}"; do
+					COMMANDS+=("brew trust --${item%%:*} ${item#*:}")
+				done
+			fi
+			[[ -n ${module_packages[module]} ]] || continue
+			command="$script --apps ${names[module]} ${modes[module]}"
+			if [[ $ACTION == uninstall || $module != 0 || -n ${module_trust[module]} || ${module_count[module]} -lt ${module_total[module]} ]]; then
+				command+=" ${module_packages[module]}"
 			fi
 			COMMANDS+=("$command")
-		fi
-		if ((APP_CLAUDE && module_count[1])); then COMMANDS+=("$script --apps claude all ${module_picks[1]}"); fi
-		if ((APP_CHATGPT && module_count[2])); then COMMANDS+=("$script --apps chatgpt all ${module_picks[2]}"); fi
+		done
 	fi
 
 	# Explicit environment commands leave Codex CLI links untouched.
@@ -892,10 +918,10 @@ print_preview_packages() {
 	fi
 	printf '\n'
 	if [[ $ACTION == install ]]; then
-		if ((BODY_WIDTH < 46)); then
-			printf "  %b+ Add%b  %b✓ Installed%b  %b? Unknown%b\n" "$C_OK" "$C_RESET" "$C_DIM" "$C_RESET" "$C_WARN" "$C_RESET"
+		if ((BODY_WIDTH < 60)); then
+			printf "  %b+ Add%b  %b✓ Installed%b\n  %b! Trust only%b  %b? Unknown%b\n" "$C_OK" "$C_RESET" "$C_DIM" "$C_RESET" "$C_WARN" "$C_RESET" "$C_WARN" "$C_RESET"
 		else
-			printf "  %b+ Install%b    %b✓ Already installed%b    %b? Unknown%b\n" "$C_OK" "$C_RESET" "$C_DIM" "$C_RESET" "$C_WARN" "$C_RESET"
+			printf "  %b+ Install%b   %b✓ Already installed%b   %b! Trust only%b   %b? Unknown%b\n" "$C_OK" "$C_RESET" "$C_DIM" "$C_RESET" "$C_WARN" "$C_RESET" "$C_WARN" "$C_RESET"
 		fi
 	fi
 	for module in 0 1 2; do
@@ -909,6 +935,8 @@ print_preview_packages() {
 			name=${item#*:}
 			if [[ $ACTION == uninstall ]]; then
 				symbol='−' color=$C_ERROR
+			elif [[ ,${module_trust[module]}, == *"/$name,"* ]]; then
+				symbol='!' color=$C_WARN
 			else
 				package_status "$kind" "$name"
 				case $package_mark in
@@ -943,7 +971,7 @@ print_preview_summary() {
 	fi
 	local hooks=()
 	if [[ $SCOPE != conf ]]; then
-		if ((APP_CLAUDE)) && [[ ,${module_picks[1]}, == *,formula:dippy,* ]]; then hooks+=("Dippy · ~/.claude/settings.json"); fi
+		if ((APP_CLAUDE)) && [[ ,${module_packages[1]}, == *,formula:dippy,* ]]; then hooks+=("Dippy · ~/.claude/settings.json"); fi
 		if ((APP_CLAUDE)) && [[ ,${module_picks[1]}, == *,formula:rtk,* ]]; then hooks+=("RTK · ~/.claude/settings.json"); fi
 		if ((APP_CHATGPT)) && [[ ,${module_picks[2]}, == *,formula:rtk,* ]]; then hooks+=("RTK · ~/.codex/hooks.json"); fi
 	fi

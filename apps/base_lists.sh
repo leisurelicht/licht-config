@@ -44,5 +44,6 @@ BASE_BREW_ITEMS+=(
 	"cask:geph"
 	"cask:visual-studio-code"
 	"cask:codeisland:wxtsky/tap"
+	"cask:quickrecorder:lihaoyun6/tap"
 	"cask:masscode"
 )

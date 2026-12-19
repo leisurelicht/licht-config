@@ -238,6 +238,8 @@ Add `type:name[:tap]` entries to the relevant list and preserve the order of unr
 
 Keep the Ghostty cask with the Environment setup in `scripts/install.sh`.
 
+Keep automatic single-package trust limited to the exact targets in `scripts/lib/environment.sh`. Use `brew untrust` without arguments for read-only discovery. Within enabled modules, preselect installed packages that need trust and run only their individual trust commands. Test with mock Homebrew, including installed casks that reject named lookups.
+
 ### Review this repo
 
 Focus on:

@@ -73,6 +73,13 @@ brew() {
 	empty) return 0 ;;
 	protected) printf 'rtk\nim-select\n'; return 0 ;;
 	unknown) return 1 ;;
+	repair)
+		case "$*" in
+		"list --formula -1") printf 'im-select\ndippy\nrtk\n' ;;
+		"list --cask -1") printf 'codeisland\nquickrecorder\nbrowserino\nclaude-code\n' ;;
+		untrust) printf 'Untrusted formulae:\n  daipeihust/tap/im-select\n  ldayton/dippy/dippy\nUntrusted casks:\n  wxtsky/tap/codeisland\n  lihaoyun6/tap/quickrecorder\n  other/tap/browserino\n' ;;
+		esac
+		return 0 ;;
 	esac
 	case "$*" in
 	"list --formula -1") printf 'mycli\nother-git\ndippy\n' ;;
@@ -90,7 +97,7 @@ LAUNCH
 	# Tall screens add space between modules, never between a label and its description.
 	grep -q '] Claude .*Claude Code and shell integrations' screen || fail "Wrapped Claude description"
 	grep -q '] ChatGPT .*ChatGPT desktop app and Codex CLI' screen || fail "Wrapped ChatGPT description"
-	grep -Eq '^ {33}[^ ]*● Installed.*Unknown' screen || fail "Apps legend not centered"
+	grep -Eq '^ {26}[^ ]*● Installed.*Trust only.*Unknown' screen || fail "Apps legend not centered"
 	grep -Eq '^ {25}[^ ]*● Installed.*Other config' screen || fail "Environment legend not centered"
 	[[ $(bash launcher.sh <<< $'\nj\nbpa\nj j ') == $'./scripts/install.sh --apps base formula\n./scripts/install.sh --apps claude all cask:claude-code,formula:rtk\n./scripts/install.sh --apps chatgpt all cask:codex,formula:rtk' ]] || fail "Base mode affected optional apps"
 	grep -q 'Packages selected  19' summary && grep -q 'Shared RTK counted once' summary || fail "Wrong shared package count"
@@ -105,7 +112,7 @@ LAUNCH
 	for description in "Common CLI tools and applications" "Claude Code and shell integrations" "ChatGPT desktop app and Codex CLI"; do
 		grep -Eq "$description.*[0-9]+/[0-9]+ selected" screen || fail "Missing inline count for $description"
 	done
-	[[ $(wc -l <queries) -eq 4 ]] || fail "Launcher repeated Homebrew queries"
+	[[ $(wc -l <queries) -eq 6 ]] || fail "Launcher repeated Homebrew queries"
 	grep -q '○.* git' screen || fail "Expected exact package matching"
 	grep -q '●.* mycli' screen || fail "Missing Base formula preview"
 	grep -q '●.* google-chrome' screen || fail "Missing Base cask preview"
@@ -119,6 +126,18 @@ LAUNCH
 	[[ $picks == './scripts/install.sh --apps base all formula:wget,'* && $picks == *cask:itsycal* && $picks != *mycli* && $picks != *google-chrome* ]] || fail "Expected only missing Base packages"
 	[[ $picks == *formula:im-select,* ]] || fail "Missing im-select in macOS Base defaults"
 	[[ $(MOCK_OS=Linux bash launcher.sh <<< $'\nj\n') == "${picks/formula:im-select,/}" ]] || fail "Unexpected Linux Base packages"
+	picks=$(BREW_STATE=repair bash launcher.sh <<< $'\nj\nj ')
+	[[ $picks == *'brew trust --formula daipeihust/tap/im-select'* && $picks == *'brew trust --cask wxtsky/tap/codeisland'* &&
+		$picks == *'brew trust --cask lihaoyun6/tap/quickrecorder'* && $picks == *'brew trust --formula ldayton/dippy/dippy'* ]] || fail "Missing trust-only commands"
+	if grep -Eq 'install.sh .*(:im-select|:codeisland|:quickrecorder|:dippy)|browserino' details; then fail "Trust-only package scheduled for installation"; fi
+	grep -q '!.*quickrecorder' summary && ! grep -q 'settings.json' summary || fail "Wrong trust-only preview"
+	[[ $(BREW_STATE=repair bash launcher.sh <<< $'\nj\n j ') == 'brew trust --formula ldayton/dippy/dippy' ]] || fail "Dippy repair should only trust"
+	[[ $(BREW_STATE=repair bash launcher.sh <<< $'\nj\n jpl \n\nq') == '' ]] || fail "Could not deselect Dippy trust"
+	picks=$(BREW_STATE=repair bash launcher.sh <<< $'\nj\n')
+	[[ $picks != *dippy* && $picks == *'brew trust --cask lihaoyun6/tap/quickrecorder'* ]] || fail "Wrong default trust selection"
+	picks=$(BREW_STATE=repair bash launcher.sh <<< $'\nj\nb')
+	[[ $picks == *'brew trust --formula daipeihust/tap/im-select'* && $picks != *'trust --cask'* ]] || fail "Formula filter leaked cask trust"
+	[[ $(BREW_STATE=repair bash launcher.sh <<< $'j\nj\npa\n') == './scripts/uninstall.sh --apps base all cask:browserino,cask:codeisland,cask:quickrecorder' ]] || fail "Uninstall changed trust"
 	[[ $(BREW_STATE=unknown bash launcher.sh <<< $'\n\n\n') == "$defaults" ]] || fail "Unknown status should skip Base and allow Environment"
 	[[ $(bash launcher.sh <<< $'\nj\npaajjjjjj \n') == './scripts/install.sh --apps base all cask:google-chrome' ]] || fail "Wrong cross-group navigation"
 	# Down follows the visible column count after a resize.
@@ -617,6 +636,17 @@ MOCK
 	cat >brew <<'MOCK'
 #!/bin/bash
 case "$*" in
+	untrust)
+		if [[ -f untrusted ]]; then cat untrusted; fi
+		exit 0 ;;
+	"list --cask -1")
+		[[ ! -f quickrecorder-installed ]] || echo quickrecorder
+		[[ ! -f codeisland-installed ]] || echo codeisland
+		exit 0 ;;
+	"list --formula -1")
+		[[ ! -f im-select-installed ]] || echo im-select
+		[[ ! -f installed ]] || echo dippy
+		exit 0 ;;
 	"list --formula -1 git") exit 0 ;;
 	"info --cask browserino"|"info --cask --json=v2 browserino")
 		echo 'Warning: Calling string comparison format for `depends_on macos:` is deprecated!' >&2
@@ -627,7 +657,7 @@ case "$*" in
 		*) echo '{"casks":[{"deprecated":false}]}' ;;
 		esac
 		;;
-	"trust --cask alexstrnik/browserino/browserino"|"trust --cask wxtsky/tap/codeisland"|\
+	"trust --cask alexstrnik/browserino/browserino"|"trust --cask wxtsky/tap/codeisland"|"trust --cask lihaoyun6/tap/quickrecorder"|\
 	"trust --formula ldayton/dippy/dippy"|"trust --formula daipeihust/tap/im-select")
 		if [[ -n ${FAIL_TRUST:-} ]]; then echo 'Error: trust failed' >&2; exit 1; fi
 		;;
@@ -675,6 +705,8 @@ MOCK
 		fail "Expected Browserino cask trust before install"
 	[[ $(grep -E '^(tap wxtsky/tap|(trust|install) --cask .*codeisland)$' calls) == $'tap wxtsky/tap\ntrust --cask wxtsky/tap/codeisland\ninstall --cask codeisland' ]] ||
 		fail "Expected CodeIsland tap and cask trust before install"
+	[[ $(grep -E '^(tap lihaoyun6/tap|(trust|install) --cask .*quickrecorder)$' calls) == $'tap lihaoyun6/tap\ntrust --cask lihaoyun6/tap/quickrecorder\ninstall --cask quickrecorder' ]] ||
+		fail "Expected QuickRecorder tap and cask trust before install"
 	rm calls
 	BROWSERINO_STATUS=deprecated scripts/brew.sh cask base cask:browserino >out 2>&1
 	grep -q 'Reason: discontinued' out || fail "Missing cask deprecation reason"
@@ -692,7 +724,20 @@ MOCK
 	touch codeisland-installed
 	scripts/install.sh --apps base all cask:codeisland >out
 	[[ ! -s calls ]] || fail "Changed trust for installed CodeIsland"
-	rm codeisland-installed
+	touch quickrecorder-installed im-select-installed installed
+	printf 'Untrusted formulae:\n  daipeihust/tap/im-select\n  ldayton/dippy/dippy\nUntrusted casks:\n  wxtsky/tap/codeisland\n  lihaoyun6/tap/quickrecorder\n' >untrusted
+	scripts/install.sh --apps base all formula:im-select,cask:codeisland,cask:quickrecorder >out
+	scripts/install.sh --apps claude all formula:dippy >out
+	[[ $(cat calls) == $'trust --formula daipeihust/tap/im-select\ntrust --cask wxtsky/tap/codeisland\ntrust --cask lihaoyun6/tap/quickrecorder\ntrust --formula ldayton/dippy/dippy' ]] ||
+		fail "Trust repair performed extra operations"
+	[[ ! -e .claude ]] || fail "Trust repair changed Claude settings"
+	rm calls
+	if FAIL_TRUST=1 scripts/install.sh --apps base all cask:quickrecorder >out 2>&1; then fail "Ignored QuickRecorder trust failure"; fi
+	grep -q 'quickrecorder (trust): Error: trust failed' out && [[ ! -s calls ]] || fail "Retried installation after failed trust"
+	rm untrusted
+	scripts/install.sh --apps base all cask:quickrecorder >out
+	[[ ! -s calls ]] || fail "Reinstalled or retrusted QuickRecorder"
+	rm quickrecorder-installed im-select-installed installed codeisland-installed
 	check_modules
 	log_step "Dippy hook lifecycle in temporary HOME"
 	local settings="$HOME/.claude/settings.json"

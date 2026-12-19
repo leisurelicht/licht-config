@@ -11,6 +11,8 @@ script_dir=$(
 )
 # shellcheck source=lib/log.sh
 source "${script_dir}/lib/log.sh"
+# shellcheck source=lib/environment.sh
+source "$script_dir/lib/environment.sh" || exit 1
 case "$module" in
 base)
 	# shellcheck source=../apps/base_lists.sh
@@ -128,6 +130,11 @@ is_item_installed() {
 	fi
 }
 
+trust_package() {
+	log_step "Trusting $BREW_ITEM_TYPE $BREW_ITEM_TAP/$BREW_ITEM_NAME"
+	run_item "$BREW_ITEM_NAME (trust)" brew trust "--$BREW_ITEM_TYPE" "$BREW_ITEM_TAP/$BREW_ITEM_NAME"
+}
+
 is_cask_deprecated() {
 	local item_name=$1 info
 	# A warning about deprecated cask syntax says nothing about the app.
@@ -196,7 +203,8 @@ for item in "${BREW_ITEMS[@]}"; do
 	fi
 done
 
-log_info "Installing ${target_count} ${module} item(s)..."
+log_info "Processing ${target_count} ${module} item(s)..."
+unset untrusted_items formula_inventory cask_inventory
 for item in "${BREW_ITEMS[@]}"; do
 	if ! parse_brew_item "${item}"; then
 		continue
@@ -205,7 +213,37 @@ for item in "${BREW_ITEMS[@]}"; do
 		continue
 	fi
 
-	if is_item_installed "${BREW_ITEM_TYPE}" "${BREW_ITEM_NAME}"; then
+	target="$BREW_ITEM_TAP/$BREW_ITEM_NAME"
+	installed=0
+	if managed_brew_target "$BREW_ITEM_TYPE" "$target"; then
+		# Named lookups can reject untrusted casks, even installed ones.
+		if [[ $BREW_ITEM_TYPE == formula ]]; then
+			if [[ -z ${formula_inventory+x} ]]; then
+				formula_inventory=$(brew list --formula -1 2>/dev/null) || formula_inventory='?'
+			fi
+			inventory=$formula_inventory
+		else
+			if [[ -z ${cask_inventory+x} ]]; then
+				cask_inventory=$(brew list --cask -1 2>/dev/null) || cask_inventory='?'
+			fi
+			inventory=$cask_inventory
+		fi
+		if [[ $inventory == '?' ]]; then
+			record_failure "$BREW_ITEM_NAME (inventory)" "Cannot verify Homebrew installation status"
+			continue
+		fi
+		if [[ $'\n'$inventory$'\n' == *$'\n'"$BREW_ITEM_NAME"$'\n'* ]]; then installed=1; fi
+	elif is_item_installed "$BREW_ITEM_TYPE" "$BREW_ITEM_NAME"; then
+		installed=1
+	fi
+	if ((installed)); then
+		if [[ -n $BREW_ITEM_TAP && -z ${untrusted_items+x} ]]; then
+			untrusted_items=$(brew_untrusted_items) || untrusted_items=""
+		fi
+		if [[ -n $BREW_ITEM_TAP ]] && brew_item_needs_trust "$BREW_ITEM_TYPE" "$target"; then
+			trust_package || :
+			continue
+		fi
 		log_ok "${BREW_ITEM_NAME} already installed"
 		configure_hook "$BREW_ITEM_NAME" || :
 		continue
@@ -228,14 +266,9 @@ for item in "${BREW_ITEMS[@]}"; do
 		continue
 	fi
 
-	# Adding a tap to a package list does not automatically grant trust.
-	case "$BREW_ITEM_TYPE:$BREW_ITEM_TAP/$BREW_ITEM_NAME" in
-	cask:alexstrnik/browserino/browserino|cask:wxtsky/tap/codeisland|\
-	formula:ldayton/dippy/dippy|formula:daipeihust/tap/im-select)
-		log_step "Trusting $BREW_ITEM_TYPE $BREW_ITEM_TAP/$BREW_ITEM_NAME"
-		run_item "$BREW_ITEM_NAME (trust)" brew trust "--$BREW_ITEM_TYPE" "$BREW_ITEM_TAP/$BREW_ITEM_NAME" || continue
-		;;
-	esac
+	if managed_brew_target "$BREW_ITEM_TYPE" "$target"; then
+		trust_package || continue
+	fi
 
 	log_step "Installing ${BREW_ITEM_TYPE} ${BREW_ITEM_NAME}"
 	label=$BREW_ITEM_TYPE
