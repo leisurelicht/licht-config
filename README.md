@@ -183,8 +183,6 @@ Edit [configs/chatgpt](configs/chatgpt/) to version personal instructions, promp
 | `configs/chatgpt/skills/{git-commit,cpw}` | Individual directories in `~/.agents/skills/` |
 | `configs/chatgpt/skills/review-verification-protocol` | `~/.codex/skills/review-verification-protocol` |
 
-New links point to `configs/chatgpt/`. The relative symlink `configs/codex -> chatgpt` keeps existing links working without reinstallation. Both forms use the same backups.
-
 Existing files and skill directories move to the ignored `backups/codex/` and `backups/agents/` trees. Reinstalling preserves the first backup. Uninstall restores it only when the link still points to this checkout.
 
 The [link list](scripts/lib/chatgpt.sh) leaves credentials, `config.toml`, history, memory and third-party skills on each machine. Keep project instructions in their own repositories. [Prompt examples](configs/chatgpt/prompts.md) are for manual use.

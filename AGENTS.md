@@ -115,7 +115,7 @@ These mappings are the core contract of the repo. When changing paths, update th
 | `configs/chatgpt/skills/{git-commit,cpw}` | Individual directories in `~/.agents/skills/` |
 | `configs/chatgpt/skills/review-verification-protocol` | `~/.codex/skills/review-verification-protocol` |
 
-Keep the relative symlink `configs/codex -> chatgpt` for existing installations. New links use `configs/chatgpt/`. Preserve backup paths derived from the home targets.
+Preserve backup paths derived from the home targets.
 
 Keep the Codex CLI link list in `scripts/lib/chatgpt.sh`. Link only the listed files and individual skills. Credentials, runtime configuration, third-party packages, memories and sessions stay outside Git. Use `./scripts/check.sh` to test installation and restoration against a temporary home directory.
 

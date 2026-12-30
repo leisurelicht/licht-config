@@ -229,7 +229,7 @@ check_chatgpt_link() {
 	fi
 	[[ -f "${required}" ]] || fail "Missing Codex source [ ${required} ]."
 
-	if chatgpt_link_matches "${source_path}" "${target_path}" "$config_path"; then
+	if chatgpt_link_matches "${source_path}" "${target_path}"; then
 		return 0
 	fi
 	if [[ "${source_path}" -ef "${target_path}" ]]; then
@@ -242,7 +242,7 @@ check_chatgpt_link() {
 
 install_managed_link() {
 	local source_path=$1 target_path=$2 backup_path=$3 saved=0
-	if chatgpt_link_matches "${source_path}" "${target_path}" "$config_path"; then
+	if chatgpt_link_matches "${source_path}" "${target_path}"; then
 		log_ok "Already linked [ ${target_path} ]."
 		return 0
 	fi

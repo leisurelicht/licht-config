@@ -292,7 +292,7 @@ move_path() {
 
 uninstall_chatgpt_link() {
 	local source_path=$1 target_path=$2 backup_path=$3
-	if ! chatgpt_link_matches "${source_path}" "${target_path}" "$config_path"; then
+	if ! chatgpt_link_matches "${source_path}" "${target_path}"; then
 		log_info "Skip unmanaged or absent path [ ${target_path} ]."
 		return 0
 	fi

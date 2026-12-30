@@ -971,8 +971,6 @@ check_chatgpt_links() (
 	mkdir -p "${repo}/configs" "${HOME}/.codex" "${HOME}/.agents/skills/cpw"
 	cp -R "${repo_root}/scripts" "${repo_root}/apps" "${repo}/"
 	cp -R "${repo_root}/configs/chatgpt" "${repo}/configs/"
-	[[ -L "$repo_root/configs/codex" && $(readlink "$repo_root/configs/codex") == chatgpt ]] || fail "Missing ChatGPT compatibility link"
-	ln -s chatgpt "$repo/configs/codex"
 	printf 'original\n' >"${HOME}/.codex/AGENTS.md"
 	printf 'local skill\n' >"${HOME}/.agents/skills/cpw/SKILL.md"
 
@@ -984,20 +982,6 @@ check_chatgpt_links() (
 	[[ "${HOME}/.agents/skills/cpw" -ef "${repo}/configs/chatgpt/skills/cpw" ]] || fail "Skill was not linked."
 	[[ "${HOME}/.codex/commands/commit.md" -ef "${HOME}/.agents/commands/commit.md" ]] || fail "Command aliases differ."
 
-	# Simulate a previous installation with file and directory backups in place.
-	local relative target
-	for relative in AGENTS.md skills/cpw; do
-		case $relative in
-		AGENTS.md) target="$HOME/.codex/$relative" ;;
-		skills/cpw) target="$HOME/.agents/$relative" ;;
-		esac
-		[[ $(readlink "$target") == "$repo/configs/chatgpt/$relative" ]] || fail "New install used old source"
-		unlink "$target"
-		ln -s "$repo/configs/codex/$relative" "$target"
-		[[ "$target" -ef "$repo/configs/chatgpt/$relative" ]] || fail "Legacy link broken"
-	done
-	"$repo/scripts/install.sh" --conf chatgpt >/dev/null
-	[[ $(readlink "$HOME/.codex/AGENTS.md") == "$repo/configs/codex/AGENTS.md" ]] || fail "Legacy link replaced"
 	[[ $(cat "$repo/backups/codex/AGENTS.md.bak") == original ]] || fail "Original backup overwritten"
 	[[ $(cat "$repo/backups/agents/skills/cpw.bak/SKILL.md") == "local skill" ]] || fail "Skill backup overwritten"
 

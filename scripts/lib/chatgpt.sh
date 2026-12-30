@@ -33,13 +33,6 @@ LINKS
 }
 
 chatgpt_link_matches() {
-	local source_path=$1 target_path=$2 root=$3 destination legacy
-	[[ -L "$target_path" ]] || return 1
-	destination=$(readlink "$target_path") || return 1
-	[[ $destination == "$source_path" ]] && return 0
-
-	# Accept only this checkout's original spelling while its alias is intact.
-	legacy="$root/configs/codex"
-	[[ $destination == "$legacy/${source_path#"$root/configs/chatgpt/"}" &&
-		-L $legacy && $(readlink "$legacy") == chatgpt ]]
+	local source_path=$1 target_path=$2
+	[[ -L "$target_path" && $(readlink "$target_path") == "$source_path" ]]
 }
