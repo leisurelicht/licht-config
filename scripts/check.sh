@@ -29,6 +29,7 @@ check_shell_syntax() {
 	bash -n "${repo_root}/scripts/lib/log.sh"
 	bash -n "${repo_root}/scripts/install.sh"
 	bash -n "${repo_root}/scripts/uninstall.sh"
+	bash -n "${repo_root}/scripts/update.sh"
 	bash -n "${repo_root}/scripts/brew.sh"
 	bash -n "${repo_root}/scripts/for_claude.sh"
 	bash -n "${repo_root}/apps/base_lists.sh"
@@ -1025,6 +1026,67 @@ check_agent_links() (
 	[[ $(readlink "$HOME/.agents/skills/commit") == other-skill ]] || fail "Foreign link was removed."
 )
 
+check_config_update() (
+	log_step "Launcher update with a local Git upstream and temporary home"
+	local scratch repo upstream before
+	scratch=$(mktemp -d "${TMPDIR:-/tmp}/licht-update.XXXXXXXX")
+	trap 'rm -rf "$scratch"' EXIT
+	cd "$scratch"
+	repo="$PWD/test repo"
+	upstream="$PWD/upstream"
+	export HOME="$PWD/test home" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+	export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.org GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.org
+	mkdir -p "$HOME/.codex" "$HOME/.agents/skills" "$upstream/configs/zsh" bin
+	printf '#!/bin/bash\ntouch "$HOME/brew-called"\nexit 1\n' >bin/brew
+	chmod +x bin/brew
+	export PATH="$PWD/bin:$PATH"
+	cp -R "$repo_root/scripts" "$upstream/"
+	cp -R "$repo_root/configs/agents" "$upstream/configs/"
+	sed '/^if .* -t 0 /,/^fi$/d' "$repo_root/launcher.sh" >"$upstream/launcher.sh"
+	echo initial >"$upstream/configs/zsh/zshrc"
+	echo theme >"$upstream/configs/zsh/p10k.zsh"
+	printf '# Fzf Custom Config\nold\n# End Fzf Custom Config\n' >"$upstream/configs/zsh/fzf.zsh"
+	git init -q "$upstream"
+	git -C "$upstream" add .
+	git -C "$upstream" commit -qm initial
+	git clone -q "$upstream" "$repo"
+	ln -s "$repo/configs/zsh/zshrc" "$HOME/.zshrc"
+	ln -s "$repo/configs/agents/AGENTS.md" "$HOME/.codex/AGENTS.md"
+	ln -s elsewhere "$HOME/.agents/skills/cpw"
+	echo personal >"$HOME/.agents/skills/commit"
+	printf 'before\n# Fzf Custom Config\nold\n# End Fzf Custom Config\nafter\n' >"$HOME/.fzf.zsh"
+	echo updated >"$upstream/configs/zsh/zshrc"
+	printf '# Fzf Custom Config\nnew\n# End Fzf Custom Config\n' >"$upstream/configs/zsh/fzf.zsh"
+	git -C "$upstream" commit -qam updated
+	before=$(git -C "$repo" rev-parse HEAD)
+	bash "$repo/launcher.sh" <<< $'jj\nc\n\033[D\033[Dq' >screen
+	grep -Fq './scripts/update.sh' screen && grep -q 'Fast-forward and sync' screen || fail "Missing update preview or confirmation"
+	[[ $(git -C "$repo" rev-parse HEAD) == "$before" && ! -L "$HOME/.agents/skills/review-verification-protocol" ]] || fail "Preview changed files"
+	touch "$repo/local-work"
+	if "$repo/scripts/update.sh" >out 2>&1; then fail "Updated dirty checkout"; fi
+	grep -q 'not clean' out || fail "Missing dirty checkout diagnostic"
+	bash "$repo/launcher.sh" <<< $'jj\n\n\nq' >screen
+	grep -q 'Blocked:' screen && ! grep -q 'Confirm and run' screen || fail "Dirty checkout reached confirmation"
+	rm "$repo/local-work"
+	bash "$repo/launcher.sh" <<< $'jj\n\n\n' >screen 2>&1 || { tail -30 screen; fail "Launcher update failed"; }
+	[[ $(cat "$HOME/.zshrc") == updated && -L "$HOME/.zshrc" && -L "$HOME/.p10k.zsh" ]] || fail "No fast-forward"
+	[[ $(cat "$HOME/.fzf.zsh") == $'before\n# Fzf Custom Config\nnew\n# End Fzf Custom Config\nafter' ]] || fail "Incorrect fzf update"
+	[[ -L "$HOME/.agents/skills/review-verification-protocol" && ! -e "$HOME/.claude" && ! -e "$HOME/.tmux.conf" ]] || fail "Wrong update scope"
+	[[ $(readlink "$HOME/.agents/skills/cpw") == elsewhere && $(cat "$HOME/.agents/skills/commit") == personal ]] || fail "Replaced foreign config"
+	"$repo/scripts/update.sh" >out
+	grep -q 'Current .*fzf' out && [[ ! -e "$HOME/brew-called" ]] || fail "Update not idempotent or called brew"
+	echo '# Fzf Custom Config' >>"$HOME/.fzf.zsh"
+	cp "$HOME/.fzf.zsh" malformed
+	if "$repo/scripts/update.sh" --dry-run >out 2>&1; then fail "Accepted duplicate fzf markers"; fi
+	cmp malformed "$HOME/.fzf.zsh" || fail "Changed malformed fzf block"
+	mv "$HOME/.fzf.zsh" saved-fzf
+	git -C "$repo" commit --allow-empty -qm local
+	git -C "$upstream" commit --allow-empty -qm remote
+	before=$(git -C "$repo" rev-parse HEAD)
+	if "$repo/scripts/update.sh" >out 2>&1; then fail "Merged divergent branches"; fi
+	[[ $(git -C "$repo" rev-parse HEAD) == "$before" ]] || fail "Replaced local history"
+)
+
 check_submodule_status() {
 	log_step "Submodule status"
 	if ! git -C "${repo_root}" submodule status >/dev/null; then
@@ -1047,6 +1109,7 @@ check_shell_syntax
 check_submodule_status
 check_stale_paths
 check_agent_links
+check_config_update
 check_launcher_choices
 check_run_output
 check_install_failures

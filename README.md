@@ -36,14 +36,14 @@
   - Neovim configuration based on [LazyVim](https://github.com/LazyVim/LazyVim)
   - Ghostty configuration
   - Shared Claude and Codex instructions and skills
-  - Install and uninstall scripts
+  - Install, update and uninstall scripts
   - Install scripts under `scripts/` and shared app install lists under `apps/`
 
 > Note: the Neovim configuration under `configs/vi/nvim` is no longer actively maintained in this repository.
 
 ## Maintenance status
 
-- Active: `configs/zsh`, `configs/tmux`, `configs/vi/vim`, `configs/ghostty`, `configs/agents`, `apps/`, `scripts/`, `scripts/install.sh`, `scripts/uninstall.sh`
+- Active: `configs/zsh`, `configs/tmux`, `configs/vi/vim`, `configs/ghostty`, `configs/agents`, `apps/`, `scripts/`, `scripts/install.sh`, `scripts/update.sh`, `scripts/uninstall.sh`
 - Frozen: `configs/vi/nvim` (submodule)
 
 ## File structure
@@ -91,7 +91,7 @@ git submodule update --init --recursive
 
 On macOS, Base includes `im-select` as a formula. Vim and Neovim also install it if missing, even when Base is skipped. The interactive Launcher uses it when available to switch to the ABC keyboard layout at startup. If the command fails, it tries U.S.
 
-Choose `Install` or `Uninstall`, then select `Apps only`, `Environment only` or `All`. In the Launcher, `All` opens both selection screens with the defaults below. Press Space to toggle a component and `b` to change Base mode. Selecting a module expands its package list. Deselecting it collapses the list and preserves your picks for this session. The Apps screen checks Homebrew and local installs when opened (● Homebrew, ◐ external, ○ missing, ? unknown). Claude and ChatGPT share RTK. Preview groups selected packages by module, counts shared RTK once and lists selected Environment configurations by name. Use ↑/↓ to page through long lists, `c` to inspect commands and configuration paths, ← to edit, or Enter to continue to confirmation.
+Choose [Update](#update-configurations) to refresh enabled configurations. For `Install` or `Uninstall`, select `Apps only`, `Environment only` or `All`. In the Launcher, `All` opens both selection screens with the defaults below. Press Space to toggle a component and `b` to change Base mode. Selecting a module expands its package list. Deselecting it collapses the list and preserves your picks for this session. The Apps screen checks Homebrew and local installs when opened (● Homebrew, ◐ external, ○ missing, ? unknown). Claude and ChatGPT share RTK. Preview groups selected packages by module, counts shared RTK once and lists selected Environment configurations by name. Use ↑/↓ to page through long lists, `c` to inspect commands and configuration paths, ← to edit, or Enter to continue to confirmation.
 
 For installation or removal, highlight Base, Claude or ChatGPT and press `p` to enable that module and edit its grid. Use arrows to move, Space to toggle a package, `a` to select or clear all selectable packages in that module, and Enter to return. Mode changes preserve picks. Only visible selections are processed, and an empty selection skips the module.
 
@@ -117,6 +117,22 @@ Environment uses [this checkout’s symlinks](scripts/lib/environment.sh) to det
 | Environment | `zsh`, `tmux`, `vim` | If missing on install | Shell, multiplexer and editor configuration with dependencies |
 | Environment | `neovim` | If missing on install | Neovim configuration and dependencies |
 | Environment | `ghostty` | If missing on install | Ghostty configuration and the macOS cask |
+
+### Update configurations
+
+Choose **Update** in the Launcher. Preview lists the configured upstream and current local targets without fetching. Confirm to fast-forward the current branch and sync the enabled configurations. The CLI equivalents are:
+
+```bash
+./scripts/update.sh --dry-run
+./scripts/update.sh
+```
+
+Use a clean checkout with an upstream. Commit or stash local changes first. If the branches diverge, Git stops before syncing. The pull updates the entire checkout, including scripts, without updating submodules. Use a trusted upstream.
+
+- Existing links pick up new content directly. Restart the relevant shell or app to reload it.
+- A managed link enables its group. Missing Zsh or assistant links are filled in for enabled groups. Existing personal files and other links are preserved.
+- With a managed `~/.zshrc`, Python 3 refreshes only the marked block in a regular `~/.fzf.zsh`. Fix malformed markers before retrying. A sync failure leaves any completed fast-forward in place.
+- Update leaves Homebrew, plugins, hooks and install backups alone.
 
 ### Command line
 

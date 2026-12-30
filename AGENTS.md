@@ -22,6 +22,7 @@ This repo is primarily a symlink-based config installer:
 ├── scripts/
 │   ├── brew.sh
 │   ├── install.sh
+│   ├── update.sh
 │   ├── uninstall.sh
 │   ├── check.sh
 │   ├── for_claude.sh
@@ -51,6 +52,7 @@ This repo is primarily a symlink-based config installer:
 
 ```bash
 ./launcher.sh
+./scripts/update.sh [--dry-run]
 ./scripts/install.sh all
 ./scripts/install.sh --apps <base|all> [all|formula|cask]
 ./scripts/install.sh --apps <claude|chatgpt>
@@ -64,6 +66,8 @@ This repo is primarily a symlink-based config installer:
 The optional mode filters only Base, even with `--apps all`. Only Claude and ChatGPT install RTK and initialize their respective hooks. Keep RTK and `im-select` on uninstall. Use `is_protected_brew_item` in `scripts/lib/environment.sh` for the Launcher, explicit selection validation and bulk removal. For installation, use `external_package_path` in `scripts/lib/environment.sh` after checking Homebrew. Leave external packages unchecked and reuse them even on explicit selection. In the Launcher uninstall grid, show protected dependencies and detected external installations as read-only. Exclude them from selection counts, Select All, previews and commands.
 
 The Launcher defaults to `base` in Apps. Keep `claude` and `chatgpt` opt-in. Environment preselects missing configurations only. Uninstall lists only configurations with managed links and starts unchecked. Keep the link checks in `scripts/lib/environment.sh` consistent with the installer. Keep both assistants out of Environment and explicit package selections. Full app modules manage their own links. Use `--conf claude` or `--conf chatgpt` for individual links and `--conf agents` or `--conf all` for both sets. On macOS only remove the Ghostty cask if this checkout installed it.
+
+Launcher Update uses `scripts/update.sh`. Preview stays offline. Require a clean working tree and a fast-forward pull without submodule recursion. Sync only enabled configurations, preserve foreign paths and backups, and skip app, plugin and hook installation. Test with a temporary HOME and a local Git upstream.
 
 ### Helper scripts
 
@@ -80,6 +84,7 @@ The Launcher defaults to `base` in Apps. Keep `claude` and `chatgpt` opt-in. Env
 bash -n launcher.sh
 bash -n scripts/install.sh
 bash -n scripts/uninstall.sh
+bash -n scripts/update.sh
 bash -n scripts/check.sh
 bash -n scripts/lib/agents.sh
 bash -n scripts/lib/environment.sh
@@ -133,6 +138,7 @@ Use `scripts/lib/failures.sh` for batch install errors. Only the outermost calle
 If you move or rename anything under `configs/`, check all of:
 - `launcher.sh`
 - `scripts/install.sh`
+- `scripts/update.sh`
 - `scripts/uninstall.sh`
 - `README.md`
 - `AGENTS.md`

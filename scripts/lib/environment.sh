@@ -82,8 +82,7 @@ is_protected_brew_item() {
 	[[ $1 == formula && ( $2 == rtk || $2 == im-select ) ]]
 }
 
-# Match only links created by this checkout. Zsh has two independent targets.
-environment_link_matches() {
+environment_link_source() {
 	local root=$1 target=$2 source_path
 	case $target in
 	.zshrc) source_path=zsh/zshrc ;;
@@ -94,5 +93,12 @@ environment_link_matches() {
 	.config/ghostty) source_path=ghostty ;;
 	*) return 1 ;;
 	esac
-	[[ -L $HOME/$target && $(readlink "$HOME/$target") == "$root/configs/$source_path" ]]
+	printf '%s\n' "$root/configs/$source_path"
+}
+
+# Match only links created by this checkout. Zsh has two independent targets.
+environment_link_matches() {
+	local source_path
+	source_path=$(environment_link_source "$1" "$2") || return 1
+	[[ -L $HOME/$2 && $(readlink "$HOME/$2") == "$source_path" ]]
 }

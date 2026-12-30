@@ -20,7 +20,8 @@ if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
 Usage:
   ./launcher.sh
 
-Interactive TUI launcher for install/uninstall workflows.
+Interactive TUI launcher for install, uninstall and configuration updates.
+Update: fast-forward the current branch and sync enabled configurations.
 Apps: Base, Claude, ChatGPT
 Environment: zsh, tmux, vim, neovim, ghostty
 Keys:
@@ -39,7 +40,7 @@ fi
 
 if [[ ! -t 0 || ! -t 1 ]]; then
 	echo "launcher.sh requires an interactive terminal." >&2
-	echo "Use scripts/install.sh or scripts/uninstall.sh in non-interactive mode." >&2
+	echo "Use scripts/install.sh, scripts/uninstall.sh or scripts/update.sh in non-interactive mode." >&2
 	exit 1
 fi
 
@@ -92,6 +93,8 @@ restore_screen() {
 action_label() {
 	if [[ "${ACTION}" == "uninstall" ]]; then
 		printf '%s' "Uninstall"
+	elif [[ $ACTION == update ]]; then
+		printf '%s' "Update"
 	else
 		printf '%s' "Install"
 	fi
@@ -283,6 +286,7 @@ BANNER
 print_workflow() {
 	local current=$1 i color marker
 	local labels=(Action Scope Components Preview Confirm Run)
+	if [[ $ACTION == update ]]; then labels=(Action Source Inventory Preview Confirm Run); fi
 	frame_printf "%*s" "$(((FRAME_WIDTH - 72) / 2))" ""
 	for ((i=1; i<=6; i++)); do
 		if ((i > 1)); then frame_printf "%b──%b" "$C_RULE" "$C_RESET"; fi
@@ -359,7 +363,7 @@ print_choices() {
 	local selected=$1 option i=0 hint style pointer
 	local hints=()
 	case $STEP in
-	1) hints=("Set up apps and configurations" "Remove selected items" "Close the launcher") ;;
+	1) hints=("Set up apps and configurations" "Remove selected items" "Sync enabled configurations" "Close the launcher") ;;
 	2) hints=("Apps and environment" "Choose software packages" "Choose configuration files") ;;
 	5) hints=("Run ${#COMMANDS[@]} commands" "Review your selections" "Exit without changes")
 		if ((${#COMMANDS[@]} == 1)); then hints[0]="Run 1 command"; fi ;;
@@ -1031,6 +1035,12 @@ print_preview_environment() {
 }
 
 print_preview_summary() {
+	if [[ $ACTION == update ]]; then
+		local line
+		section_heading "Configuration update"
+		while IFS= read -r line; do preview_line "$line"; done <<< "$UPDATE_PREVIEW"
+		return
+	fi
 	if [[ $SCOPE != conf ]]; then print_preview_packages; fi
 	if ((ENV_SELECTED)); then
 		if ((FRAME_ROWS >= 32 && APP_SELECTED)); then printf '\n'; fi
@@ -1114,6 +1124,10 @@ print_preview() {
 		while IFS= read -r line; do lines+=("$line"); done <<< "$body"
 		mark_header
 		help="[←] Edit  [C] $toggle  [Enter/→] Continue  [Q] Quit"
+		if [[ $ACTION == update ]]; then
+			help="[←] Back  [C] $toggle  [Enter/→] Continue  [Q] Quit"
+			if ((UPDATE_BLOCKED)); then help="[←] Back  [Q] Quit"; fi
+		fi
 		preview_capacity "$help"
 		if ((${#lines[@]} > size)); then preview_capacity "[↑/↓] 1/2  $help"; fi
 		# Keep group headings with their first item.
@@ -1136,6 +1150,9 @@ print_preview() {
 		print_frame_footer "$help"
 		show_frame
 		read_key || continue
+		if [[ $ACTION == update && $UPDATE_BLOCKED == 1 ]]; then
+			case $key in c|C|""|$'\x1b[C') continue ;; esac
+		fi
 		case $key in
 		$'\x1b[A'|k) if ((page > 0)); then page=$((page - 1)); fi ;;
 		$'\x1b[B'|j) if ((page + 1 < pages)); then page=$((page + 1)); fi ;;
@@ -1150,6 +1167,7 @@ print_preview() {
 confirm_screen() {
 	local idx=0
 	local options=("Confirm and run" "Back to edit" "Quit")
+	if [[ $ACTION == update ]]; then options[1]="Back to preview"; fi
 	local key
 
 	MENU_BACK=0
@@ -1160,7 +1178,10 @@ confirm_screen() {
 		print_banner
 		print_frame_header "$(action_label) 5/6" "Confirm" 5
 
-		if [[ $ACTION == uninstall ]]; then
+		if [[ $ACTION == update ]]; then
+			frame_printf "  %bFast-forward and sync enabled configs%b\n" "$C_TITLE" "$C_RESET"
+			frame_printf "  %bNo software or plugin upgrades.%b\n\n" "$C_DIM" "$C_RESET"
+		elif [[ $ACTION == uninstall ]]; then
 			frame_printf "  %bRemove selected items%b\n" "$C_WARN" "$C_RESET"
 			frame_printf "  %bManaged links will be removed.%b\n" "$C_DIM" "$C_RESET"
 			frame_printf "  %bAvailable backups will be restored.%b\n\n" "$C_DIM" "$C_RESET"
@@ -1346,12 +1367,21 @@ main_loop() {
 	while true; do
 		case ${STEP} in
 		1)
-			menu_single "Welcome" "Choose Action" 1 "Install" "Uninstall" "Exit"
+			ACTION=""
+			menu_single "Welcome" "Choose Action" 1 "Install" "Uninstall" "Update" "Exit"
 			if [[ ${MENU_QUIT} -eq 1 ]]; then return 0; fi
 			if [[ ${MENU_RESULT} -eq 0 ]]; then
 				ACTION="install"
 			elif [[ ${MENU_RESULT} -eq 1 ]]; then
 				ACTION="uninstall"
+			elif [[ $MENU_RESULT == 2 ]]; then
+				ACTION=update
+				reset_components
+				COMMANDS=("./scripts/update.sh")
+				UPDATE_BLOCKED=0
+				UPDATE_PREVIEW=$("$script_dir/scripts/update.sh" --dry-run 2>&1) || UPDATE_BLOCKED=1
+				STEP=4
+				continue
 			else
 				return 0
 			fi
@@ -1395,6 +1425,7 @@ main_loop() {
 			;;
 		4)
 			print_preview
+			if [[ $ACTION == update && $STEP == 3 ]]; then STEP=1; fi
 			if [[ $MENU_QUIT == 1 ]]; then return 0; fi
 			;;
 		5)
@@ -1403,7 +1434,7 @@ main_loop() {
 			if [[ ${MENU_BACK} -eq 1 ]]; then STEP=4; continue; fi
 			case ${MENU_RESULT} in
 			0) STEP=6 ;;
-			1) STEP=3 ;;
+			1) if [[ $ACTION == update ]]; then STEP=4; else STEP=3; fi ;;
 			2) return 0 ;;
 			esac
 			;;
