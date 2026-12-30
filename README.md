@@ -35,7 +35,7 @@
   - Vim configuration
   - Neovim configuration based on [LazyVim](https://github.com/LazyVim/LazyVim)
   - Ghostty configuration
-  - Personal Codex instructions, prompts and skills
+  - Shared Claude and Codex instructions and skills
   - Install and uninstall scripts
   - Install scripts under `scripts/` and shared app install lists under `apps/`
 
@@ -43,7 +43,7 @@
 
 ## Maintenance status
 
-- Active: `configs/zsh`, `configs/tmux`, `configs/vi/vim`, `configs/ghostty`, `configs/chatgpt`, `apps/`, `scripts/`, `scripts/install.sh`, `scripts/uninstall.sh`
+- Active: `configs/zsh`, `configs/tmux`, `configs/vi/vim`, `configs/ghostty`, `configs/agents`, `apps/`, `scripts/`, `scripts/install.sh`, `scripts/uninstall.sh`
 - Frozen: `configs/vi/nvim` (submodule)
 
 ## File structure
@@ -55,7 +55,7 @@
 ├── scripts // script implementations and shared shell libs
 ├── LICENSE
 ├── README.md
-└── configs // tmux, vim, neovim, zsh, ghostty and chatgpt configuration
+└── configs // tmux, vim, neovim, zsh, ghostty and shared agent configuration
 ```
 
 ## Quick Start
@@ -131,11 +131,13 @@ Base mode (`all`, `formula` or `cask`) filters only the Base list and defaults t
 | `./scripts/install.sh --apps base cask` | Base casks only |
 | `./scripts/install.sh --apps claude all formula:dippy` | Dippy and its Claude hook only |
 | `./scripts/install.sh --apps chatgpt all cask:chatgpt` | ChatGPT only |
-| `./scripts/install.sh --apps claude` | Claude module |
+| `./scripts/install.sh --apps claude` | Claude module, including personal links |
 | `./scripts/install.sh --apps chatgpt` | ChatGPT module, including personal links |
 | `./scripts/install.sh --apps all` | All three Apps modules, including both assistants |
+| `./scripts/install.sh --conf claude` | Personal Claude links only |
+| `./scripts/install.sh --conf agents` | Personal links for both assistants |
 | `./scripts/install.sh --conf chatgpt` | Personal Codex links only |
-| `./scripts/install.sh --conf all` | All Environment components plus the Codex links |
+| `./scripts/install.sh --conf all` | All Environment components plus Claude and Codex links |
 | `./scripts/install.sh all` | All apps and configurations, including optional components |
 
 Use `./scripts/install.sh --dry-run --apps all` to preview the app installers. To uninstall a component, use the same arguments with `./scripts/uninstall.sh`.
@@ -152,7 +154,7 @@ Install continues after individual Homebrew failures. [The shared reporter](scri
 
 ### Assistant hooks
 
-Only Claude and ChatGPT include the RTK formula. Base leaves assistant settings alone. Selecting RTK in Claude or ChatGPT configures its hook for that assistant. Selecting Dippy manages its Claude hook. Package selections leave Codex personal links and unrelated hooks alone. Use `--conf chatgpt` for links, or omit the package list for full module setup or removal. [The hook helper](scripts/lib/hooks.py) requires Python 3.8+. It runs `rtk init` in a temporary home and imports just the generated Bash hook. This keeps RTK from writing through personal instruction links.
+Only Claude and ChatGPT include the RTK formula. Base leaves assistant settings alone. Selecting RTK in Claude or ChatGPT configures its hook for that assistant. Selecting Dippy manages its Claude hook. Package selections (including the Launcher grid) leave personal links and unrelated hooks alone. Use `--conf claude` or `--conf chatgpt` for links, or omit the package list for full module setup or removal. [The hook helper](scripts/lib/hooks.py) requires Python 3.8+. It runs `rtk init` in a temporary home and imports just the generated Bash hook. This keeps RTK from writing through personal instruction links.
 
 | Hook | Settings file | Backup directory |
 | --- | --- | --- |
@@ -166,26 +168,28 @@ Keep the backups until uninstall. Uninstall restores unchanged settings or remov
 
 Selecting `claude` installs Claude Code and enables Dippy to approve matching Bash commands automatically through a `PreToolUse` hook. If you had already configured Dippy, uninstall leaves your hook and its package in place.
 
-### Codex CLI configuration
+### Shared Claude and Codex configuration
 
-Edit [configs/chatgpt](configs/chatgpt/) to version personal instructions, prompts and skills. Run `./scripts/install.sh --apps chatgpt` for a full installation. To manage just the links and backups on an existing setup, run the following commands from this checkout.
+Edit [configs/agents](configs/agents/) once to update both assistants. Full `--apps claude` and `--apps chatgpt` installations each link their own instructions and skills. Uninstalling one leaves the other assistant's links intact.
+
+Use `--conf agents` to manage both sets of links without changing apps or hooks. Substitute `claude` or `chatgpt` to target just one assistant.
 
 ```bash
-./scripts/install.sh --dry-run --conf chatgpt
-./scripts/install.sh --conf chatgpt
-./scripts/uninstall.sh --conf chatgpt
+./scripts/install.sh --dry-run --conf agents
+./scripts/install.sh --conf agents
+./scripts/uninstall.sh --conf agents
 ```
 
 | Source | Home link |
 | --- | --- |
-| `configs/chatgpt/{AGENTS,RTK,prompts}.md` | Same filenames in `~/.codex/` |
-| `configs/chatgpt/commands/commit.md` | `~/.codex/commands/commit.md` and `~/.agents/commands/commit.md` |
-| `configs/chatgpt/skills/{git-commit,cpw}` | Individual directories in `~/.agents/skills/` |
-| `configs/chatgpt/skills/review-verification-protocol` | `~/.codex/skills/review-verification-protocol` |
+| `configs/agents/AGENTS.md` | `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` |
+| `configs/agents/skills/{commit,cpw,review-verification-protocol}` | Individual directories in `~/.claude/skills/` and `~/.agents/skills/` |
 
-Existing files and skill directories move to the ignored `backups/codex/` and `backups/agents/` trees. Reinstalling preserves the first backup. Uninstall restores it only when the link still points to this checkout.
+For Git commits, invoke `/commit` in Claude Code or `$commit` in Codex.
 
-The [link list](scripts/lib/chatgpt.sh) leaves credentials, `config.toml`, history, memory and third-party skills on each machine. Keep project instructions in their own repositories. [Prompt examples](configs/chatgpt/prompts.md) are for manual use.
+Existing files and skill directories move to the ignored `backups/claude/` tree for Claude and `backups/codex/` or `backups/agents/` for Codex. Reinstalling preserves the first backup. Uninstall restores it only when the link still points to this checkout.
+
+The [link list](scripts/lib/agents.sh) leaves credentials, `config.toml`, history, memory and third-party skills on each machine. Keep project instructions in their own repositories.
 
 ### Zsh
 

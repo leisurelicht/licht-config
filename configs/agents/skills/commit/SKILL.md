@@ -1,5 +1,5 @@
 ---
-name: git-commit
+name: commit
 description: 拟写 Git 提交信息、规划拆分或按用户要求执行本地提交。仅拟稿或规划时保持 Git 状态不变。
 ---
 

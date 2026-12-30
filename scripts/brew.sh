@@ -27,8 +27,8 @@ claude)
 chatgpt)
 	# shellcheck source=../apps/chatgpt_lists.sh
 	source "$script_dir/../apps/chatgpt_lists.sh"
-	# shellcheck source=lib/chatgpt.sh
-	source "$script_dir/lib/chatgpt.sh"
+	# shellcheck source=lib/agents.sh
+	source "$script_dir/lib/agents.sh"
 	BREW_ITEMS=("${CHATGPT_BREW_ITEMS[@]}")
 	;;
 *) echo "Unknown app module: $module" >&2; exit 1 ;;

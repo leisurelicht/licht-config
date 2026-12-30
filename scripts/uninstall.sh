@@ -8,8 +8,8 @@ script_dir=$(
 source "${script_dir}/lib/log.sh"
 # shellcheck source=lib/environment.sh
 source "$script_dir/lib/environment.sh" || exit 1
-# shellcheck source=lib/chatgpt.sh
-source "${script_dir}/lib/chatgpt.sh"
+# shellcheck source=lib/agents.sh
+source "${script_dir}/lib/agents.sh"
 
 repo_root=$(
 	cd "${script_dir}/.." || exit
@@ -51,7 +51,7 @@ Usage:
       Remove selected app modules. Keep RTK and im-select installed.
       Explicit selections containing either package are rejected before removal.
 
-  ./scripts/uninstall.sh --conf <all|zsh|tmux|vim|neovim|ghostty|chatgpt>
+  ./scripts/uninstall.sh --conf <all|zsh|tmux|vim|neovim|ghostty|claude|chatgpt|agents>
       Remove managed links and restore backups. Ghostty also removes the
       Homebrew cask if this checkout installed it for this user.
 
@@ -62,11 +62,11 @@ Usage:
       Uninstall eligible packages listed in `apps/base_lists.sh`.
 
   ./scripts/uninstall.sh --apps claude
-      Uninstall Claude Code, remove managed RTK and Dippy hooks and uninstall unused Dippy.
+      Uninstall Claude Code, remove managed RTK and Dippy hooks and uninstall unused Dippy. Restore previous files.
 
   ./scripts/uninstall.sh --apps chatgpt
       Uninstall Codex CLI and ChatGPT, remove the managed RTK hook and restore previous files.
-      Use --conf chatgpt to restore the configuration alone.
+      Use --conf claude or --conf chatgpt to restore links alone, --conf agents for both.
 
 Options:
   base_mode   all (default) | formula | cask, applies only to base
@@ -290,16 +290,16 @@ move_path() {
 	fi
 }
 
-uninstall_chatgpt_link() {
+uninstall_agent_link() {
 	local source_path=$1 target_path=$2 backup_path=$3
-	if ! chatgpt_link_matches "${source_path}" "${target_path}"; then
+	if ! agent_link_matches "${source_path}" "${target_path}"; then
 		log_info "Skip unmanaged or absent path [ ${target_path} ]."
 		return 0
 	fi
 	log_step "Unlink [ ${target_path} ]."
-	remove_path "${target_path}" "Codex symlink"
+	remove_path "${target_path}" "Agent symlink"
 	if [[ -e "${backup_path}" || -L "${backup_path}" ]]; then
-		move_path "${backup_path}" "${target_path}" "Codex backup"
+		move_path "${backup_path}" "${target_path}" "Agent backup"
 	fi
 }
 
@@ -361,11 +361,14 @@ apps)
 	log_section "Uninstall apps: ${secondary:-all}"
 	shift
 	uninstall_apps "$@"
-	if [[ $# -le 2 && ( $secondary == chatgpt || $secondary == all ) ]]; then
-		set -- chatgpt
-	else
+	if [[ $# -gt 2 || $secondary == base ]]; then
 		log_ok "Uninstall completed in $((SECONDS - SCRIPT_START_SECONDS))s"
 		exit 0
+	fi
+	if [[ $secondary == all ]]; then
+		set -- agents
+	else
+		set -- "$secondary"
 	fi
 	;;
 *)
@@ -375,7 +378,7 @@ apps)
 	;;
 esac
 
-commands=("all" "zsh" "tmux" "vim" "neovim" "ghostty" "chatgpt")
+commands=("all" "zsh" "tmux" "vim" "neovim" "ghostty" "claude" "chatgpt" "agents")
 command_found=0
 for command in "${commands[@]}"; do
 	if [[ "${command}" == "${1}" ]]; then
@@ -390,10 +393,12 @@ if [[ ${command_found} -ne 1 ]]; then
 	exit 1
 fi
 
-if [[ "${1}" == "all" || "${1}" == "chatgpt" ]]; then
-	log_section "Uninstall config: chatgpt"
-	for_each_chatgpt_link uninstall_chatgpt_link "${config_path}" || exit 1
-fi
+for module in claude chatgpt; do
+	if [[ $1 == "$module" || $1 == agents || $1 == all ]]; then
+		log_section "Uninstall config: $module"
+		for_each_agent_link uninstall_agent_link "$config_path" "$module" || exit 1
+	fi
+done
 
 if [[ "${1}" == "all" || "${1}" == "tmux" ]]; then
 	log_section "Uninstall config: tmux"

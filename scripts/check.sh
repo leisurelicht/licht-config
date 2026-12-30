@@ -23,7 +23,7 @@ check_shell_syntax() {
 	log_step "Shell syntax"
 	bash -n "${repo_root}/launcher.sh"
 	bash -n "${repo_root}/scripts/check.sh"
-	bash -n "${repo_root}/scripts/lib/chatgpt.sh"
+	bash -n "${repo_root}/scripts/lib/agents.sh"
 	bash -n "${repo_root}/scripts/lib/environment.sh"
 	bash -n "${repo_root}/scripts/lib/failures.sh"
 	bash -n "${repo_root}/scripts/lib/log.sh"
@@ -53,7 +53,7 @@ check_launcher_choices() (
 	export HOME="$scratch" LICHT_APPLICATIONS_DIR="$scratch/System Applications"
 	mkdir -p scripts/lib apps
 	cp "$repo_root"/apps/*_lists.sh apps/
-	cp "$repo_root"/scripts/lib/{environment,chatgpt}.sh scripts/lib/
+	cp "$repo_root"/scripts/lib/{environment,agents}.sh scripts/lib/
 	touch scripts/install.sh scripts/uninstall.sh scripts/lib/failures.sh
 	chmod +x scripts/install.sh scripts/uninstall.sh
 	# Simulate the launcher growing on disk while the Apps menu is open.
@@ -250,7 +250,7 @@ LAUNCH
 	[[ $(bash launcher.sh <<< $'j\n\np \n\n') == './scripts/uninstall.sh --apps base all formula:mycli' ]] || fail "Cannot skip Environment in All"
 	if grep -q 'Environment' summary; then fail "Empty Environment preview"; fi
 	cp "$repo_root/scripts/uninstall.sh" scripts/
-	cp "$repo_root"/scripts/lib/{chatgpt,log}.sh scripts/lib/
+	cp "$repo_root"/scripts/lib/{agents,log}.sh scripts/lib/
 	ln -s elsewhere .zshrc
 	scripts/uninstall.sh --conf zsh >/dev/null
 	[[ -L .zshrc && ! -L .p10k.zsh ]] || fail "Partial removal affected foreign zshrc"
@@ -335,7 +335,7 @@ check_modules() {
 	[[ -e codex-installed && ! -e chatgpt-installed && -L .codex/AGENTS.md ]] || fail "ChatGPT removal affected CLI or links"
 	grep -q 'rtk hook codex' .codex/hooks.json || fail "ChatGPT removal stripped RTK"
 	[[ $(grep -c '^rtk init -g --codex$' calls) == 1 ]] || fail "Repeated Codex RTK init"
-	cmp configs/chatgpt/AGENTS.md "$repo_root/configs/chatgpt/AGENTS.md" || fail "Codex init overwrote repo instructions"
+	cmp configs/agents/AGENTS.md "$repo_root/configs/agents/AGENTS.md" || fail "Codex init overwrote repo instructions"
 	scripts/uninstall.sh --apps chatgpt >out
 	cmp original-hooks .codex/hooks.json || fail "Codex hooks not restored"
 	[[ ! -e codex-installed && ! -e chatgpt-installed ]] || fail "ChatGPT packages remain"
@@ -382,7 +382,9 @@ check_modules() {
 	[[ ! -e installed ]] && grep -q 'rtk hook claude' .claude/settings.json || fail "Dippy removal affected RTK"
 	scripts/install.sh --apps claude all formula:dippy >out
 	[[ -e installed ]] && grep -q dippy .claude/settings.json || fail "Dippy selection omitted hook"
+	[[ -L .claude/CLAUDE.md && -L .codex/AGENTS.md ]] || fail "Package selection lost agent links"
 	scripts/uninstall.sh --apps all formula >out
+	[[ ! -L .claude/CLAUDE.md && ! -L .claude/skills/cpw ]] || fail "Claude links remain"
 	[[ ! -e .claude/settings.json && ! -L .codex/AGENTS.md ]] || fail "App settings remain"
 	echo '{ "theme": "dark" }' >claude-original
 	cp claude-original .claude/settings.json
@@ -676,7 +678,7 @@ check_install_failures() (
 	cp -R "$repo_root/scripts" "$repo_root/apps" "$scratch/"
 	cd "$scratch" || exit 1
 	mkdir configs
-	cp -R "$repo_root/configs/chatgpt" "$repo_root/configs/ghostty" configs/
+	cp -R "$repo_root/configs/agents" "$repo_root/configs/ghostty" configs/
 	export MOCK_HOME="$HOME" LOG_THEME=minimal LICHT_APPLICATIONS_DIR="$scratch/System Applications"
 	cat >rtk <<'MOCK'
 #!/bin/bash
@@ -841,6 +843,7 @@ MOCK
 	[[ ! -e "$settings" && ! -e installed ]] || fail "Installed Dippy or its hook after trust failure"
 	rm calls
 	scripts/install.sh --apps claude >out
+	[[ -L .claude/CLAUDE.md && -L .claude/skills/cpw && ! -L .codex/AGENTS.md ]] || fail "Incorrect Claude module links"
 	cp "$settings" generated
 	scripts/install.sh --apps claude >out
 	[[ $(grep -E '^(tap ldayton/dippy|trust .*|install dippy)$' calls) == $'tap ldayton/dippy\ntrust --formula ldayton/dippy/dippy\ninstall dippy' ]] ||
@@ -848,6 +851,7 @@ MOCK
 	cmp generated "$settings" || fail "Repeated install changed settings"
 	grep -q '"command": "dippy"' "$settings" || fail "Missing Dippy hook"
 	scripts/uninstall.sh --apps claude >out
+	[[ ! -L .claude/CLAUDE.md && ! -L .claude/skills/cpw ]] || fail "Claude removal left links"
 	[[ ! -e "$settings" && ! -e installed ]] || fail "Dippy cleanup failed"
 	echo '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"other"}]}]}}' >original
 	cp original "$settings"
@@ -959,10 +963,10 @@ VIM
 	fi
 )
 
-check_chatgpt_links() (
-	log_step "Codex install and restore in a temporary home"
+check_agent_links() (
+	log_step "Shared Claude and Codex links in a temporary home"
 	local scratch repo
-	scratch=$(mktemp -d "${TMPDIR:-/tmp}/licht-codex.XXXXXXXX")
+	scratch=$(mktemp -d "${TMPDIR:-/tmp}/licht-agents.XXXXXXXX")
 	trap 'rm -rf "${scratch}"' EXIT
 	scratch=$(cd "$scratch" && pwd)
 	repo="${scratch}/test repo"
@@ -970,29 +974,55 @@ check_chatgpt_links() (
 	export LOG_THEME=minimal
 	mkdir -p "${repo}/configs" "${HOME}/.codex" "${HOME}/.agents/skills/cpw"
 	cp -R "${repo_root}/scripts" "${repo_root}/apps" "${repo}/"
-	cp -R "${repo_root}/configs/chatgpt" "${repo}/configs/"
+	cp -R "${repo_root}/configs/agents" "${repo}/configs/"
 	printf 'original\n' >"${HOME}/.codex/AGENTS.md"
 	printf 'local skill\n' >"${HOME}/.agents/skills/cpw/SKILL.md"
 
-	"${repo}/scripts/install.sh" --dry-run --conf chatgpt >/dev/null
+	mkdir -p "$HOME/.claude/skills/cpw" "$HOME/.claude/skills/unrelated"
+	echo 'claude original' >"$HOME/.claude/CLAUDE.md"
+	echo 'claude skill' >"$HOME/.claude/skills/cpw/SKILL.md"
+	"${repo}/scripts/install.sh" --dry-run --conf agents >/dev/null
+	[[ ! -L "$HOME/.claude/CLAUDE.md" && ! -L "$HOME/.claude/skills/cpw" ]] || fail "Dry run changed Claude"
 	[[ ! -L "${HOME}/.codex/AGENTS.md" && ! -e "${repo}/backups" ]] || fail "Dry run changed files."
 	"${repo}/scripts/install.sh" --conf chatgpt >/dev/null
 	"${repo}/scripts/install.sh" --conf chatgpt >/dev/null
-	[[ "${HOME}/.codex/AGENTS.md" -ef "${repo}/configs/chatgpt/AGENTS.md" ]] || fail "Instructions were not linked."
-	[[ "${HOME}/.agents/skills/cpw" -ef "${repo}/configs/chatgpt/skills/cpw" ]] || fail "Skill was not linked."
-	[[ "${HOME}/.codex/commands/commit.md" -ef "${HOME}/.agents/commands/commit.md" ]] || fail "Command aliases differ."
+	[[ "${HOME}/.codex/AGENTS.md" -ef "${repo}/configs/agents/AGENTS.md" ]] || fail "Instructions were not linked."
+	[[ ! -L "$HOME/.claude/CLAUDE.md" ]] || fail "Codex changed Claude"
+	"$repo/scripts/install.sh" --conf claude >/dev/null
+	"$repo/scripts/install.sh" --conf agents >/dev/null
+	[[ $(readlink "$HOME/.claude/CLAUDE.md") == "$repo/configs/agents/AGENTS.md" ]] || fail "Claude instructions not linked"
+	local skill
+	for skill in commit cpw review-verification-protocol; do
+		grep -Fxq "name: $skill" "$repo/configs/agents/skills/$skill/SKILL.md" || fail "Skill name does not match directory: $skill"
+		[[ $(readlink "$HOME/.claude/skills/$skill") == "$repo/configs/agents/skills/$skill" ]] || fail "Incorrect Claude skill link for $skill"
+		[[ $(readlink "$HOME/.agents/skills/$skill") == "$repo/configs/agents/skills/$skill" ]] || fail "Incorrect skill link for $skill"
+	done
+	[[ ! -e "$HOME/.codex/skills" && ! -e "$HOME/.agents/commands" && ! -e "$HOME/.codex/commands" ]] || fail "Unexpected Codex skill or command directory"
 
 	[[ $(cat "$repo/backups/codex/AGENTS.md.bak") == original ]] || fail "Original backup overwritten"
 	[[ $(cat "$repo/backups/agents/skills/cpw.bak/SKILL.md") == "local skill" ]] || fail "Skill backup overwritten"
 
-	# A link replaced by another tool belongs to that tool.
-	unlink "${HOME}/.codex/prompts.md"
-	ln -s other-prompts "${HOME}/.codex/prompts.md"
 	"${repo}/scripts/uninstall.sh" --conf chatgpt >/dev/null
-	[[ "$(readlink "${HOME}/.codex/prompts.md")" == other-prompts ]] || fail "Foreign link was removed."
 	[[ "$(<"${HOME}/.codex/AGENTS.md")" == original ]] || fail "Instructions were not restored."
 	[[ "$(<"${HOME}/.agents/skills/cpw/SKILL.md")" == "local skill" ]] || fail "Skill was not restored."
-	[[ ! -L "${HOME}/.codex/commands/commit.md" && ! -L "${HOME}/.agents/commands/commit.md" ]] || fail "Command links remain."
+	for skill in commit review-verification-protocol; do
+		[[ ! -L "$HOME/.agents/skills/$skill" && ! -e "$HOME/.agents/skills/$skill" ]] || fail "Skill remains after uninstall: $skill"
+	done
+
+	[[ -L "$HOME/.claude/CLAUDE.md" && -L "$HOME/.claude/skills/cpw" ]] || fail "Codex removal changed Claude"
+	"$repo/scripts/install.sh" --conf chatgpt >/dev/null
+	"$repo/scripts/uninstall.sh" --conf claude >/dev/null
+	[[ -L "$HOME/.codex/AGENTS.md" && -L "$HOME/.agents/skills/cpw" ]] || fail "Claude removal changed Codex"
+	[[ $(cat "$HOME/.claude/CLAUDE.md") == 'claude original' && $(cat "$HOME/.claude/skills/cpw/SKILL.md") == 'claude skill' ]] || fail "Claude backups not restored"
+	[[ -d "$HOME/.claude/skills/unrelated" && ! -L "$HOME/.claude/skills/commit" ]] || fail "Unexpected Claude skill state"
+
+	# A link replaced by another tool belongs to that tool.
+	"${repo}/scripts/install.sh" --conf agents >/dev/null
+	unlink "$HOME/.agents/skills/commit"
+	ln -s other-skill "$HOME/.agents/skills/commit"
+	"${repo}/scripts/uninstall.sh" --conf agents >/dev/null
+	[[ ! -L "$HOME/.claude/CLAUDE.md" && ! -L "$HOME/.codex/AGENTS.md" ]] || fail "Combined uninstall left links"
+	[[ $(readlink "$HOME/.agents/skills/commit") == other-skill ]] || fail "Foreign link was removed."
 )
 
 check_submodule_status() {
@@ -1016,7 +1046,7 @@ log_info "Run repo checks"
 check_shell_syntax
 check_submodule_status
 check_stale_paths
-check_chatgpt_links
+check_agent_links
 check_launcher_choices
 check_run_output
 check_install_failures

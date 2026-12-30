@@ -681,8 +681,8 @@ menu_apps_multi() {
 	source "${script_dir}/apps/claude_lists.sh" || exit 1
 	# shellcheck source=apps/chatgpt_lists.sh
 	source "${script_dir}/apps/chatgpt_lists.sh" || exit 1
-	# shellcheck source=scripts/lib/chatgpt.sh
-	source "$script_dir/scripts/lib/chatgpt.sh" || exit 1
+	# shellcheck source=scripts/lib/agents.sh
+	source "$script_dir/scripts/lib/agents.sh" || exit 1
 	local idx=0 cursor=-1 help package_mark package_color
 	# Keep this snapshot for Preview without another Homebrew query.
 	installed_formula=$(brew list --formula -1 2>/dev/null) || installed_formula='?'

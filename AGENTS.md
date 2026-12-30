@@ -26,14 +26,14 @@ This repo is primarily a symlink-based config installer:
 │   ├── check.sh
 │   ├── for_claude.sh
 │   └── lib/
-│       ├── chatgpt.sh
+│       ├── agents.sh
 │       ├── environment.sh
 │       ├── failures.sh
 │       ├── hooks.py
 │       ├── log.sh
 │       └── run_output.py
 ├── configs/
-│   ├── chatgpt/      # personal instructions, prompts and skills
+│   ├── agents/       # shared Claude and Codex instructions and skills
 │   ├── ghostty/
 │   ├── tmux/
 │   ├── vi/
@@ -54,16 +54,16 @@ This repo is primarily a symlink-based config installer:
 ./scripts/install.sh all
 ./scripts/install.sh --apps <base|all> [all|formula|cask]
 ./scripts/install.sh --apps <claude|chatgpt>
-./scripts/install.sh --conf <all|zsh|tmux|vim|neovim|ghostty|chatgpt>
+./scripts/install.sh --conf <all|zsh|tmux|vim|neovim|ghostty|claude|chatgpt|agents>
 ./scripts/uninstall.sh all
 ./scripts/uninstall.sh --apps <base|all> [all|formula|cask]
 ./scripts/uninstall.sh --apps <claude|chatgpt>
-./scripts/uninstall.sh --conf <all|zsh|tmux|vim|neovim|ghostty|chatgpt>
+./scripts/uninstall.sh --conf <all|zsh|tmux|vim|neovim|ghostty|claude|chatgpt|agents>
 ```
 
 The optional mode filters only Base, even with `--apps all`. Only Claude and ChatGPT install RTK and initialize their respective hooks. Keep RTK and `im-select` on uninstall. Use `is_protected_brew_item` in `scripts/lib/environment.sh` for the Launcher, explicit selection validation and bulk removal. For installation, use `external_package_path` in `scripts/lib/environment.sh` after checking Homebrew. Leave external packages unchecked and reuse them even on explicit selection. In the Launcher uninstall grid, show protected dependencies and detected external installations as read-only. Exclude them from selection counts, Select All, previews and commands.
 
-The Launcher defaults to `base` in Apps. Keep `claude` and `chatgpt` opt-in. Environment preselects missing configurations only. Uninstall lists only configurations with managed links and starts unchecked. Keep the link checks in `scripts/lib/environment.sh` consistent with the installer. Environment never selects ChatGPT. CLI `--conf chatgpt` still manages links alone and `--conf all` includes them. On macOS only remove the Ghostty cask if this checkout installed it.
+The Launcher defaults to `base` in Apps. Keep `claude` and `chatgpt` opt-in. Environment preselects missing configurations only. Uninstall lists only configurations with managed links and starts unchecked. Keep the link checks in `scripts/lib/environment.sh` consistent with the installer. Keep both assistants out of Environment and explicit package selections. Full app modules manage their own links. Use `--conf claude` or `--conf chatgpt` for individual links and `--conf agents` or `--conf all` for both sets. On macOS only remove the Ghostty cask if this checkout installed it.
 
 ### Helper scripts
 
@@ -81,7 +81,7 @@ bash -n launcher.sh
 bash -n scripts/install.sh
 bash -n scripts/uninstall.sh
 bash -n scripts/check.sh
-bash -n scripts/lib/chatgpt.sh
+bash -n scripts/lib/agents.sh
 bash -n scripts/lib/environment.sh
 bash -n scripts/lib/failures.sh
 for file in scripts/brew.sh scripts/for_claude.sh apps/*_lists.sh; do bash -n "$file" || exit 1; done
@@ -110,14 +110,12 @@ These mappings are the core contract of the repo. When changing paths, update th
 | `configs/vi/vim/vimrc` | `~/.vimrc` |
 | `configs/vi/nvim` | `~/.config/nvim` |
 | `configs/ghostty` | `~/.config/ghostty` |
-| `configs/chatgpt/{AGENTS,RTK,prompts}.md` | Same filenames in `~/.codex/` |
-| `configs/chatgpt/commands/commit.md` | `~/.codex/commands/commit.md` and `~/.agents/commands/commit.md` |
-| `configs/chatgpt/skills/{git-commit,cpw}` | Individual directories in `~/.agents/skills/` |
-| `configs/chatgpt/skills/review-verification-protocol` | `~/.codex/skills/review-verification-protocol` |
+| `configs/agents/AGENTS.md` | `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` |
+| `configs/agents/skills/{commit,cpw,review-verification-protocol}` | Individual directories in `~/.claude/skills/` and `~/.agents/skills/` |
 
 Preserve backup paths derived from the home targets.
 
-Keep the Codex CLI link list in `scripts/lib/chatgpt.sh`. Link only the listed files and individual skills. Credentials, runtime configuration, third-party packages, memories and sessions stay outside Git. Use `./scripts/check.sh` to test installation and restoration against a temporary home directory.
+Keep the shared Claude and Codex link list in `scripts/lib/agents.sh`. Link only the listed instruction file and individual skills. Credentials, runtime configuration, third-party packages, memories and sessions stay outside Git. Use `./scripts/check.sh` to test installation and restoration against a temporary home directory.
 
 Backup location:
 - repo backup directory: `backups/`

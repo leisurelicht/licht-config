@@ -6,8 +6,8 @@ script_dir=$(
 )
 # shellcheck source=lib/log.sh
 source "${script_dir}/lib/log.sh"
-# shellcheck source=lib/chatgpt.sh
-source "${script_dir}/lib/chatgpt.sh"
+# shellcheck source=lib/agents.sh
+source "${script_dir}/lib/agents.sh"
 # shellcheck source=lib/environment.sh
 source "$script_dir/lib/environment.sh" || exit 1
 
@@ -221,15 +221,15 @@ ensure_dir_symlink() {
 	fi
 }
 
-check_chatgpt_link() {
+check_agent_link() {
 	local source_path=$1 target_path=$2 backup_path=$3
 	local required="${source_path}"
-	if [[ "${source_path}" == "${config_path}/configs/chatgpt/skills/"* ]]; then
+	if [[ "${source_path}" == "${config_path}/configs/agents/skills/"* ]]; then
 		required="${source_path}/SKILL.md"
 	fi
-	[[ -f "${required}" ]] || fail "Missing Codex source [ ${required} ]."
+	[[ -f "${required}" ]] || fail "Missing agent source [ ${required} ]."
 
-	if chatgpt_link_matches "${source_path}" "${target_path}"; then
+	if agent_link_matches "${source_path}" "${target_path}"; then
 		return 0
 	fi
 	if [[ "${source_path}" -ef "${target_path}" ]]; then
@@ -242,7 +242,7 @@ check_chatgpt_link() {
 
 install_managed_link() {
 	local source_path=$1 target_path=$2 backup_path=$3 saved=0
-	if chatgpt_link_matches "${source_path}" "${target_path}"; then
+	if agent_link_matches "${source_path}" "${target_path}"; then
 		log_ok "Already linked [ ${target_path} ]."
 		return 0
 	fi
@@ -519,13 +519,13 @@ Usage:
   ./scripts/install.sh [--dry-run] --apps <all|base|claude|chatgpt> [base_mode]
   ./scripts/install.sh [--dry-run] --apps <base|claude|chatgpt> all <type:name,...>
       base installs common packages without assistant setup.
-      claude installs Claude Code, Dippy and the Claude RTK hook.
+      claude installs Claude Code, Dippy, the Claude RTK hook and personal links.
       chatgpt installs Codex CLI and ChatGPT, the RTK hook and personal links.
       all includes all three modules. Only Base uses the optional mode.
 
-  ./scripts/install.sh [--dry-run] --conf <all|zsh|tmux|vim|neovim|ghostty|chatgpt>
+  ./scripts/install.sh [--dry-run] --conf <all|zsh|tmux|vim|neovim|ghostty|claude|chatgpt|agents>
       Install selected settings and dependencies. On macOS Ghostty includes
-      the cask. Use --conf chatgpt to link personal files without installing apps.
+      the cask. Use --conf claude or --conf chatgpt for one assistant, --conf agents for both.
 
   ./scripts/install.sh [--dry-run] all
       Install all apps and configurations.
@@ -584,10 +584,10 @@ parse_flags() {
 	ARGS=("$@")
 }
 
-install_chatgpt_config() {
-	log_section "Install config: chatgpt"
-	for_each_chatgpt_link check_chatgpt_link "$config_path" || return 1
-	for_each_chatgpt_link install_managed_link "$config_path"
+install_agent_config() {
+	log_section "Install config: $1"
+	for_each_agent_link check_agent_link "$config_path" "$1" || return 1
+	for_each_agent_link install_managed_link "$config_path" "$1"
 }
 
 install_apps() {
@@ -614,8 +614,8 @@ install_apps() {
 		[[ $module == base ]] || mode=all
 		log_section "Install apps: $module"
 		run_component "$module" run_cmd "$script_dir/brew.sh" "$mode" "$module" "${@:3}" || :
-		if [[ $module == chatgpt && $# -le 2 ]]; then
-			run_item "Codex configuration" install_chatgpt_config || :
+		if [[ $module != base && $# -le 2 ]]; then
+			run_item "$module configuration" install_agent_config "$module" || :
 		fi
 	done
 }
@@ -712,7 +712,7 @@ else
 	exit 1
 fi
 
-commands=("all" "zsh" "tmux" "vim" "neovim" "ghostty" "chatgpt")
+commands=("all" "zsh" "tmux" "vim" "neovim" "ghostty" "claude" "chatgpt" "agents")
 command_found=0
 for command in "${commands[@]}"; do
 	if [[ "${command}" == "${1}" ]]; then
@@ -727,14 +727,20 @@ if [[ ${command_found} -ne 1 ]]; then
 	exit 1
 fi
 
-# The full app installation has already linked Codex once.
-if [[ $orig_primary != all && ( $1 == chatgpt || $1 == all ) ]]; then
-	run_item "Codex configuration" install_chatgpt_config || :
-	if [[ $1 == chatgpt ]]; then
+# A full app installation already linked both assistants.
+if [[ $orig_primary != all ]]; then
+	for module in claude chatgpt; do
+		if [[ $1 == "$module" || $1 == agents || $1 == all ]]; then
+			run_item "$module configuration" install_agent_config "$module" || :
+		fi
+	done
+	case "$1" in
+	claude|chatgpt|agents)
 		if [[ $install_status -ne 0 ]]; then exit "$install_status"; fi
 		log_ok "Install completed in $((SECONDS - SCRIPT_START_SECONDS))s"
 		exit 0
-	fi
+		;;
+	esac
 fi
 
 case ${1} in

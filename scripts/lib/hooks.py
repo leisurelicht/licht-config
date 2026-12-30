@@ -51,7 +51,7 @@ def uses_tool(groups, tool):
 
 def rtk_entry(agent, relative):
     # RTK also rewrites instruction files. Stage its output away from the
-    # user's files and the repository-backed AGENTS.md and RTK.md symlinks.
+    # user's files and the repository-backed AGENTS.md symlink.
     option = "--codex" if agent == "codex" else "--auto-patch"
     with tempfile.TemporaryDirectory() as home:
         env = dict(os.environ, HOME=home, CODEX_HOME=home + "/.codex",
