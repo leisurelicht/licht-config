@@ -38,11 +38,8 @@ BASE_BREW_ITEMS+=(
 	"cask:browserino:alexstrnik/browserino"
 	"cask:thor"
 	"cask:iterm2"
-	"cask:spotify"
 	"cask:obsidian"
 	"cask:geph"
 	"cask:visual-studio-code"
-	"cask:codeisland:wxtsky/tap"
 	"cask:quickrecorder:lihaoyun6/tap"
-	"cask:masscode"
 )

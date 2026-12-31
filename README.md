@@ -406,7 +406,6 @@ The installers grant [Homebrew trust](https://docs.brew.sh/Tap-Trust) only for t
 | Component | Type | Package |
 | --- | --- | --- |
 | Base | Cask | `alexstrnik/browserino/browserino` |
-| Base | Cask | `wxtsky/tap/codeisland` |
 | Base | Cask | `lihaoyun6/tap/quickrecorder` |
 | Claude | Formula | `ldayton/dippy/dippy` |
 | Base, Vim and Neovim on macOS | Formula | `daipeihust/tap/im-select` |

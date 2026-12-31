@@ -3,7 +3,7 @@
 # Only these exact packages may receive trust from the installer.
 managed_brew_target() {
 	case "$1:$2" in
-	cask:alexstrnik/browserino/browserino|cask:wxtsky/tap/codeisland|cask:lihaoyun6/tap/quickrecorder|\
+	cask:alexstrnik/browserino/browserino|cask:lihaoyun6/tap/quickrecorder|\
 	formula:ldayton/dippy/dippy|formula:daipeihust/tap/im-select) return 0 ;;
 	*) return 1 ;;
 	esac
@@ -55,13 +55,10 @@ external_package_path() {
 	cask:browserino) bundle=Browserino ;;
 	cask:thor) bundle=Thor ;;
 	cask:iterm2) bundle=iTerm ;;
-	cask:spotify) bundle=Spotify ;;
 	cask:obsidian) bundle=Obsidian ;;
 	cask:geph) bundle=Geph ;;
 	cask:visual-studio-code) bundle="Visual Studio Code" ;;
-	cask:codeisland) bundle=CodeIsland ;;
 	cask:quickrecorder) bundle=QuickRecorder ;;
-	cask:masscode) bundle=massCode ;;
 	*) return 1 ;;
 	esac
 	for dir in "${LICHT_APPLICATIONS_DIR:-/Applications}" "$HOME/Applications"; do
